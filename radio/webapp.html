@@ -1,0 +1,1245 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111112">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<title>Radio</title>
+<style>
+/* The radio's own night face, in your hand: same cream, same needle red, same Aeroflow. */
+@font-face{font-family:Aeroflow;src:url(/aeroflow.ttf) format("truetype");font-display:swap}
+:root{
+  --face:#111112; --raise:#1a1a1c; --raise2:#252528; --rule:#2c2c30;
+  --ink:#faf0e1; --ink2:#c8beaf; --ink3:#9d968b;
+  --needle:#ce2e26; --needle-lit:#ee5246; --needle-wash:rgba(206,46,38,.17);
+  --good:#8fc77a; --watch:#e6b84f; --bad:#ef6a55;
+  --sans:Roboto,"Google Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --display:Aeroflow,var(--sans);
+  --head-h:76px; --dock-h:150px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html{background:var(--face);color:var(--ink);font:16px/1.5 var(--sans);-webkit-text-size-adjust:100%}
+body{margin:0;padding-bottom:calc(var(--dock-h) + 28px);min-height:100svh}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none;padding:0;text-align:inherit}
+button:disabled{opacity:.35;cursor:default}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px;border-radius:12px}
+[hidden]{display:none!important}
+::selection{background:rgba(206,46,38,.45);color:#fff}
+svg{display:block}
+
+/* ambient album-art glow behind the Playing page */
+#ambient{position:fixed;inset:-14%;z-index:-2;background:center/cover no-repeat;
+  filter:blur(60px) saturate(1.35) brightness(.5);opacity:0;transition:opacity 1s ease}
+#shade{position:fixed;inset:0;z-index:-1;pointer-events:none;opacity:0;transition:opacity 1s ease;
+  background:linear-gradient(180deg,rgba(17,17,18,.35) 0%,rgba(17,17,18,.1) 30%,rgba(17,17,18,.55) 72%,rgba(17,17,18,.92) 100%)}
+body.ambient #ambient{opacity:.95} body.ambient #shade{opacity:1}
+
+/* the nameplate - lit while the radio is on air */
+header{display:flex;justify-content:center;align-items:center;height:var(--head-h);padding-top:env(safe-area-inset-top);box-sizing:content-box}
+.plate-wrap{transition:filter 1.2s ease}
+.plate-wrap.lit{filter:drop-shadow(0 0 12px rgba(206,46,38,.55))}
+.plate{--rest:.4;width:212px;height:48px;opacity:var(--rest);transition:opacity 1.2s ease;
+  -webkit-mask:url(/logo.png) center/contain no-repeat;mask:url(/logo.png) center/contain no-repeat;
+  background:linear-gradient(100deg,transparent 30%,rgba(255,236,222,.95) 50%,transparent 70%) -150% 0/55% 100% no-repeat,var(--needle)}
+.plate-wrap.lit .plate{--rest:1}
+.plate.pre{opacity:0}
+.plate.boot{animation:warm 1.15s ease-out,shine 1.1s .95s ease-in-out}
+@keyframes warm{0%{opacity:0}16%{opacity:.75}24%{opacity:.2}38%{opacity:.9}46%{opacity:.5}60%{opacity:1}100%{opacity:var(--rest)}}
+@keyframes shine{from{background-position:-150% 0,0 0}to{background-position:260% 0,0 0}}
+
+.offline{margin:0 16px 10px;padding:12px 16px;border-radius:16px;background:#3b1613;color:#ffd8cf;font-size:14px;line-height:1.4}
+
+main{max-width:560px;margin:0 auto;padding:0 16px}
+.page{display:none}.page.on{display:block}
+.ptitle{font:400 31px/1.15 var(--display);margin:8px 2px 18px;letter-spacing:.2px}
+.stitle{font:400 22px/1.2 var(--display);margin:32px 2px 12px}
+.cap{font-size:14px;line-height:1.45;color:var(--ink3);margin:10px 4px 0;text-wrap:pretty}
+.s{text-wrap:pretty}
+.titlebar{display:flex;align-items:center;justify-content:space-between}
+.titlebar .ptitle{margin-bottom:6px}
+
+/* grouped lists, One UI style */
+.group{background:var(--raise);border-radius:24px;overflow:hidden}
+.group.pad{padding:18px}
+.li{display:flex;align-items:center;gap:14px;padding:14px 16px;min-height:60px;width:100%}
+.li + .li{border-top:1px solid var(--rule)}
+.t{display:block;font-weight:500}
+.s{display:block;font-size:14px;color:var(--ink3);line-height:1.38}
+.grow{flex:1;min-width:0}
+.tl{text-align:left}
+
+/* buttons */
+.btn{height:48px;padding:0 22px;border-radius:24px;background:var(--raise2);color:var(--ink);font-weight:500;font-size:15px;
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;transition:transform .12s ease,background-color .2s ease}
+.btn:active{transform:scale(.97)}
+.btn.primary{background:var(--needle);color:#fff}
+.btn.danger-fill{background:var(--needle);color:#fff}
+.btn.text{background:transparent;color:var(--ink2);padding:0 14px}
+.btn.danger{color:var(--bad)}
+.btn.wide{width:100%}
+.btn.sm{height:38px;padding:0 16px;font-size:14px;border-radius:19px}
+.btnrow{display:flex;gap:10px;margin-top:16px}
+.btnrow .btn{flex:1}
+.icon-btn{width:48px;height:48px;border-radius:50%;display:inline-grid;place-items:center;color:var(--ink2);flex:none}
+.icon-btn svg{width:21px;height:21px}
+.icon-btn:active{background:var(--raise2)}
+
+/* fields */
+.field{width:100%;height:52px;border-radius:16px;background:var(--raise2);border:1.5px solid transparent;padding:0 16px;color:var(--ink);font-size:16px;display:block}
+.field:focus{outline:none;border-color:var(--needle)}
+.field::placeholder{color:var(--ink3)}
+.field + .field,.fieldrow{margin-top:10px}
+.fieldrow{display:flex;gap:10px}
+.fieldrow .field{margin-top:0}
+select.field{appearance:none;-webkit-appearance:none;padding-right:40px;
+  background:var(--raise2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23c8beaf' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") right 14px center/18px no-repeat}
+input[type=time].field{color-scheme:dark;font-size:16px}
+
+/* segmented button */
+.seg{display:flex;background:var(--raise);border-radius:26px;padding:4px;gap:4px}
+.seg button{flex:1 1 0;min-width:0;text-align:center;height:42px;border-radius:21px;color:var(--ink2);font-size:14.5px;font-weight:500;transition:background-color .2s ease,color .2s ease;white-space:nowrap}
+.seg button.on{background:var(--needle);color:#fff}
+
+/* switch */
+.switch{appearance:none;-webkit-appearance:none;flex:none;width:52px;height:32px;border-radius:16px;margin:0;cursor:pointer;
+  background:var(--raise2);border:2px solid #5c5852;position:relative;transition:background-color .2s ease,border-color .2s ease}
+.switch::after{content:"";position:absolute;top:6px;left:6px;width:16px;height:16px;border-radius:50%;background:#8d877d;transition:all .2s ease}
+.switch:checked{background:var(--needle);border-color:var(--needle)}
+.switch:checked::after{top:2px;left:22px;width:24px;height:24px;background:#fff}
+
+/* plain range (settings) */
+input[type=range].r{-webkit-appearance:none;appearance:none;width:100%;height:32px;background:transparent;margin:0}
+input[type=range].r::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(90deg,var(--needle) var(--p,50%),var(--raise2) var(--p,50%))}
+input[type=range].r::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;border-radius:50%;background:var(--ink);margin-top:-9px;border:0}
+.rangerow{display:flex;align-items:center;gap:14px}
+.rangerow .num{font:400 21px/1 var(--display);width:52px;text-align:right}
+
+/* indicator lamps (like the radio's ON AIR lamp) */
+.lamp{width:12px;height:12px;border-radius:50%;flex:none;background:#34322f;box-shadow:inset 0 0 0 1.5px #57534d}
+.lamp.on{background:var(--needle);box-shadow:0 0 0 4px var(--needle-wash),0 0 10px rgba(206,46,38,.6)}
+.lamp.g{background:var(--good);box-shadow:none}.lamp.w{background:var(--watch);box-shadow:none}.lamp.b{background:var(--bad);box-shadow:none}
+
+/* ---------- Playing ---------- */
+.hero{display:flex;flex-direction:column;height:calc(100svh - var(--head-h) - env(safe-area-inset-top) - var(--dock-h));min-height:450px;padding-bottom:4px}
+.art-wrap{flex:1 1 auto;min-height:0;position:relative;margin:4px 0 0}
+.art{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);height:100%;max-width:100%;aspect-ratio:1;border-radius:24px;
+  background:#1c1c1f center/cover no-repeat;box-shadow:0 22px 60px rgba(0,0,0,.6)}
+.art.empty{background:radial-gradient(circle,#2e2e33 1.7px,transparent 2px) 0 0/15px 15px,#18181a}
+.art.empty::after{content:"";position:absolute;left:22%;right:22%;top:40%;bottom:40%;background:#3a3a3f;
+  -webkit-mask:url(/logo.png) center/contain no-repeat;mask:url(/logo.png) center/contain no-repeat}
+.title{font:400 28px/1.18 var(--display);margin:18px 4px 0;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:.2px}
+.artist{color:var(--ink2);margin:3px 4px 0;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#wave{display:block;width:100%;height:30px;margin:12px 0 0}
+.times{display:flex;justify-content:space-between;font:400 17px/1 var(--display);color:var(--ink2);margin:4px 6px 0;letter-spacing:.5px;font-variant-numeric:tabular-nums}
+.transport{display:flex;justify-content:center;align-items:center;gap:30px;margin:10px 0 0}
+.transport button{border-radius:50%;display:grid;place-items:center;transition:transform .12s ease}
+.transport button:active{transform:scale(.93)}
+.transport .side{width:58px;height:58px;background:rgba(250,240,225,.08);color:var(--ink)}
+.transport .side svg{width:24px;height:24px}
+.transport .big{width:78px;height:78px;background:var(--needle);color:#fff;box-shadow:0 10px 22px rgba(0,0,0,.45)}
+.transport .big svg{width:32px;height:32px}
+/* one row under the controls: the sleep chip, then every mix - swipe along it */
+.chips{display:flex;gap:8px;overflow-x:auto;margin:18px -16px 0;padding:2px 16px 4px;scrollbar-width:none;-webkit-mask:linear-gradient(90deg,transparent 0,#000 16px,#000 calc(100% - 24px),transparent)}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;height:44px;padding:0 16px;border-radius:22px;background:rgba(250,240,225,.08);color:var(--ink);font-size:14.5px;font-weight:500;
+  display:inline-flex;align-items:center;gap:8px;white-space:nowrap;transition:transform .12s ease,background-color .2s ease}
+.chip:active{transform:scale(.96)}
+.chip svg{width:18px;height:18px;flex:none}
+.chip.play svg{color:var(--needle-lit)}
+.chip.sleep{background:transparent;box-shadow:inset 0 0 0 1.5px rgba(250,240,225,.18);color:var(--ink2)}
+.chip.sleep.set{box-shadow:none;background:var(--needle-wash);color:var(--needle-lit)}
+dialog.sheet{border:0;padding:0;background:transparent;color:var(--ink);width:100%;max-width:100%;max-height:none;margin:auto 0 0;inset:0}
+dialog.sheet::backdrop{background:rgba(0,0,0,.55)}
+dialog.sheet[open] .sheet-in{animation:rise .22s ease-out}
+.sheet-in .seg{margin-top:18px}
+.sheet-in .cap{margin:12px 4px 0}
+.kv .v small{display:block;font-size:12.5px;color:var(--ink3);margin-top:2px}
+.in-app .app-only.folded,.folded{display:none!important}
+
+/* ---------- Sound ---------- */
+#presets .preset{align-items:flex-start}
+#presets .lamp{margin-top:7px}
+.lamp-btn{margin:0 -8px;width:28px}
+.preset .pn{display:block;font:400 20px/1.2 var(--display)}
+.preset .s{margin-top:3px}
+.lamp-btn{width:28px;height:28px;display:grid;place-items:center;flex:none}
+.faders{display:grid;grid-template-columns:repeat(3,1fr);background:var(--raise);border-radius:24px;padding:20px 6px 16px}
+.fader{display:flex;flex-direction:column;align-items:center;gap:10px}
+.fv{font:400 21px/1 var(--display);height:21px;white-space:nowrap}
+.fv small{font:12px/1 var(--sans);color:var(--ink3);margin-left:3px}
+.ftrack{position:relative;width:56px;height:180px;touch-action:none;cursor:pointer;border-radius:14px}
+.frail{position:absolute;left:50%;width:4px;margin-left:-2px;border-radius:2px;background:var(--raise2)}
+.fzero{position:absolute;left:10px;right:10px;height:2px;background:#5a5650;border-radius:1px}
+.levelrow{margin-top:12px}
+.levelrow .num{width:76px;font-size:19px}
+.ffill{position:absolute;left:50%;width:4px;margin-left:-2px;background:var(--needle);border-radius:2px}
+.fcap{position:absolute;left:50%;width:38px;height:20px;margin:-10px 0 0 -19px;border-radius:10px;background:var(--ink);box-shadow:0 3px 8px rgba(0,0,0,.45)}
+.fl{font-size:13.5px;color:var(--ink2)}
+
+/* ---------- Mixes ---------- */
+.mix .num{font:400 26px/1 var(--display);width:24px;text-align:center;color:var(--ink3);flex:none}
+.play-btn{width:44px;height:44px;border-radius:50%;background:var(--needle-wash);color:var(--needle-lit);display:grid;place-items:center;flex:none}
+.play-btn svg{width:20px;height:20px}
+.edit-tools{display:none;align-items:center}
+#mixes.editing .edit-tools{display:flex}
+#mixes.editing .play-btn{display:none}
+#mixes.editing .icon-btn{width:38px;height:38px}
+
+/* ---------- Themes ---------- */
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}
+.tile{position:relative;height:96px;border-radius:22px;padding:14px 16px;display:flex;flex-direction:column;justify-content:flex-end;
+  overflow:hidden;transition:transform .12s ease;box-shadow:inset 0 0 0 1px rgba(250,240,225,.07)}
+.tile:active{transform:scale(.97)}
+.tile.wide{grid-column:1/-1;height:88px}
+.tile .n{font:400 20px/1.1 var(--display)}
+.tile .d{font-size:12.5px;opacity:.92;margin-top:3px}
+.tile.on{box-shadow:inset 0 0 0 1px rgba(250,240,225,.07),0 0 0 2px var(--face),0 0 0 4px var(--needle)}
+.tile .lamp{position:absolute;top:14px;right:14px}
+
+/* ---------- More ---------- */
+.mi{width:40px;height:40px;border-radius:50%;background:var(--raise2);display:grid;place-items:center;color:var(--ink2);flex:none}
+.mi svg{width:20px;height:20px}
+.chev{width:20px;height:20px;color:var(--ink3);flex:none}
+.subbar{display:flex;align-items:center;gap:4px;margin:4px 0 14px -8px}
+.subbar .ptitle{margin:0}
+.status{display:flex;align-items:center;gap:16px;padding:20px;border-radius:24px;background:var(--raise)}
+.status .lamp{width:16px;height:16px}
+.status-t{font:400 21px/1.25 var(--display)}
+.kv .k{color:var(--ink2);font-size:14.5px}
+.kv .v{font-size:14.5px;text-align:right;max-width:55%}
+pre{white-space:pre-wrap;word-break:break-word;font:12px/1.4 ui-monospace,Menlo,monospace;color:var(--ink2);
+  background:var(--raise);border-radius:20px;padding:14px;max-height:380px;overflow:auto;margin:12px 0 0}
+.steps{margin:12px 0 0;padding-left:22px;color:var(--ink2);font-size:14.5px;line-height:1.7}
+.steps b{color:var(--ink);font-weight:500}
+.topic{display:inline-block;margin-top:6px;padding:6px 12px;border-radius:10px;background:var(--raise2);color:var(--ink);user-select:all;font-size:14px;line-height:1.3;overflow-wrap:anywhere}
+.bd-date{width:44px;flex:none;text-align:center;line-height:1}
+.bd-date .m{display:block;font-size:12px;color:var(--needle-lit);font-weight:500}
+.bd-date .d{display:block;font:400 22px/1.1 var(--display)}
+.dim{opacity:.45;pointer-events:none}
+.filepick{display:flex;align-items:center;gap:12px;height:56px;padding:0 16px;border-radius:16px;border:1.5px dashed #4a4743;color:var(--ink2);cursor:pointer;margin-top:12px}
+.filepick svg{width:22px;height:22px;flex:none}
+.filepick span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.logbar{display:flex;align-items:center;justify-content:space-between;margin:12px 2px 0}
+.logbar .s{margin:0}
+.logbar + pre{margin-top:8px}
+.app-only{display:none!important}
+.in-app .app-only{display:block!important}
+.in-app .web-only{display:none!important}
+
+/* ---------- dock: volume + nav ---------- */
+#dock{position:fixed;left:0;right:0;bottom:0;z-index:20;background:rgba(24,24,26,.93);
+  -webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);border-radius:28px 28px 0 0;
+  padding:12px 12px calc(4px + env(safe-area-inset-bottom));box-shadow:0 -1px 0 var(--rule)}
+.dock-in{max-width:560px;margin:0 auto}
+#vcap{font-size:12.5px;color:var(--ink3);text-align:center;margin:-2px 0 6px}
+.vol{display:flex;align-items:center;gap:6px}
+.vbtn{width:48px;height:48px;border-radius:50%;display:grid;place-items:center;color:var(--ink2);flex:none}
+.vbtn svg{width:20px;height:20px}
+.vbtn:active{background:var(--raise2)}
+.pill{position:relative;flex:1;height:50px;border-radius:25px;background:var(--raise2);overflow:hidden;touch-action:none;cursor:grab;user-select:none}
+.pill .fill{position:absolute;left:0;top:0;bottom:0;width:50px;border-radius:25px;background:var(--needle);transition:width .2s ease,background-color .2s ease}
+.pill.drag .fill{transition:none}
+.pill.mute .fill{background:#3a3a3e}
+.pill .spk{position:absolute;left:14px;top:50%;width:22px;height:22px;margin-top:-11px;color:#fff}
+.pill .vn{position:absolute;right:18px;top:50%;transform:translateY(-50%);font:400 22px/1 var(--display);color:var(--ink)}
+.pill .tick{position:absolute;top:12px;bottom:12px;width:2px;margin-left:-1px;border-radius:1px;background:rgba(250,240,225,.55)}
+nav{display:flex;margin-top:8px}
+nav button{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;padding:4px 0 8px;color:var(--ink3);font-size:12px;font-weight:500}
+nav .ic{width:58px;height:30px;border-radius:15px;display:grid;place-items:center;transition:background-color .25s ease,color .25s ease}
+nav .ic svg{width:22px;height:22px}
+nav button.on{color:var(--ink)}
+nav button.on .ic{background:var(--needle-wash);color:var(--needle-lit)}
+
+/* snackbar */
+#toast{position:fixed;left:16px;right:16px;bottom:calc(var(--dock-h) + 12px);margin:0 auto;max-width:520px;background:#efe5d6;color:#1b1714;
+  padding:14px 18px;border-radius:16px;font-size:15px;font-weight:500;line-height:1.35;opacity:0;transform:translateY(12px);
+  transition:opacity .25s ease,transform .25s ease;pointer-events:none;z-index:30;box-shadow:0 10px 30px rgba(0,0,0,.45)}
+#toast.on{opacity:1;transform:none}
+
+/* bottom sheet (replaces the browser's grey pop-ups) */
+dialog#sheet{border:0;padding:0;background:transparent;color:var(--ink);width:100%;max-width:100%;max-height:none;margin:auto 0 0;inset:0}
+dialog#sheet::backdrop{background:rgba(0,0,0,.55)}
+.sheet-in{background:#1f1f22;border-radius:28px 28px 0 0;padding:24px 20px calc(18px + env(safe-area-inset-bottom));max-width:560px;margin:0 auto}
+.sheet-in h3{font:400 24px/1.2 var(--display);margin:0}
+.sheet-in p{margin:8px 0 0;color:var(--ink2);line-height:1.45}
+.sheet-in .field{margin-top:16px}
+.sheet-in .btnrow{flex-direction:row-reverse;margin-top:22px}
+dialog[open] .sheet-in{animation:rise .22s ease-out}
+@keyframes rise{from{transform:translateY(40px);opacity:.6}to{transform:none;opacity:1}}
+
+@media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
+.wxrow{display:flex;flex-wrap:wrap;gap:8px}.wxrow .btn{flex:1 1 28%;min-width:0;padding-left:8px;padding-right:8px}
+</style>
+</head>
+<body>
+<div id="ambient" aria-hidden="true"></div><div id="shade" aria-hidden="true"></div>
+
+<header id="head"><div class="plate-wrap" id="plate-wrap" role="img" aria-label="Gwaltney"><div class="plate pre" id="plate"></div></div></header>
+<div class="offline" id="offline" hidden>Can't reach the radio. Make sure your phone is on home Wi&#8209;Fi and the radio is plugged in.</div>
+
+<main>
+<!-- PLAYING -->
+<section class="page on" id="p-now">
+  <div class="hero">
+    <div class="art-wrap"><div class="art empty" id="art"></div></div>
+    <div class="title" id="t-name">Nothing playing</div>
+    <div class="artist" id="t-artist">Press the knob or pick a mix.</div>
+    <canvas id="wave" aria-hidden="true"></canvas>
+    <div class="times"><span id="t-pos">0:00</span><span id="t-dur"></span></div>
+    <div class="transport">
+      <button class="side" onclick="ctl('prev')" aria-label="Previous song" id="b-prev"></button>
+      <button class="big" id="b-play" onclick="ctl('toggle')" aria-label="Play"></button>
+      <button class="side" onclick="ctl('next')" aria-label="Next song" id="b-next"></button>
+    </div>
+    <div class="chips" id="np-chips" aria-label="Sleep timer and mixes"></div>
+  </div>
+</section>
+
+<!-- SOUND -->
+<section class="page" id="p-sound">
+  <h1 class="ptitle">Sound</h1>
+  <div class="group">
+    <label class="li"><span class="grow"><span class="t">Louder</span><span class="s">Carries further in a busy room. Turn the knob down a little for quiet listening.</span></span>
+      <input type="checkbox" class="switch" id="eq-loud" onchange="setLoud()"></label>
+  </div>
+  <div class="group" id="presets" style="margin-top:12px"></div>
+  <p class="cap">Switching pauses the music for a second.</p>
+  <h2 class="stitle">Fine-tune</h2>
+  <div class="faders" id="faders"></div>
+  <div class="group pad levelrow"><div class="rangerow"><span class="s" style="margin:0;flex:none;width:44px;color:var(--ink2)">Level</span><input type="range" class="r" min="-12" max="0" step="0.5" id="lvl" aria-label="Level"><span class="num" id="lvl-n"></span></div></div>
+  <p class="cap">Starts from The Good One. Move them, tap Try it, and listen.</p>
+  <div class="btnrow">
+    <button class="btn primary" onclick="tryCustom()">Try it</button>
+    <button class="btn" onclick="saveCustom()">Save as…</button>
+    <button class="btn text" style="flex:0" onclick="resetSliders()">Reset</button>
+  </div>
+  <div id="custom-wrap" hidden><h2 class="stitle">Your sounds</h2><div class="group" id="customs"></div></div>
+</section>
+
+<!-- MIXES -->
+<section class="page" id="p-mixes">
+  <div class="titlebar"><h1 class="ptitle">Mixes</h1><button class="btn text" id="mix-edit" onclick="toggleMixEdit()">Edit</button></div>
+  <p class="cap" style="margin:0 2px 16px">Triple-press the knob to step through these. Edit to reorder them.</p>
+  <div class="group" id="mixes"></div>
+  <h2 class="stitle">Add a mix</h2>
+  <div class="group pad">
+    <p class="cap" style="margin:0 0 14px">In Spotify, long-press a playlist, mix, album or artist, then tap Share and Copy link.</p>
+    <input class="field" id="mix-link" placeholder="Paste the Spotify link" autocomplete="off">
+    <input class="field" id="mix-name" placeholder="Name it, like Country Mix" autocomplete="off">
+    <button class="btn primary wide" style="margin-top:14px" onclick="addMix()">Add mix</button>
+    <button class="btn wide" style="margin-top:10px" onclick="addMix(true)">Use as the default instead</button>
+  </div>
+</section>
+
+<!-- THEMES -->
+<section class="page" id="p-themes">
+  <h1 class="ptitle">Themes</h1>
+  <div class="seg" id="daynight"></div>
+  <p class="cap" id="theme-now"></p>
+  <div class="tiles" id="themes"></div>
+  <p class="cap">A picked theme shows off for a few minutes and stays until the next sunrise or sunset.</p>
+</section>
+
+<!-- MORE -->
+<section class="page" id="p-more">
+  <div id="more-home">
+    <h1 class="ptitle">More</h1>
+    <div class="group" id="more-list"></div>
+  </div>
+  <div id="more-sub" hidden>
+    <div class="subbar"><button class="icon-btn" onclick="moreHome()" aria-label="Back to More" id="b-back"></button><h1 class="ptitle" id="sub-title"></h1></div>
+
+    <div class="sub" id="m-health">
+      <div class="status"><span class="lamp" id="h-lamp"></span><div class="status-t" id="h-sum">Checking…</div></div>
+      <div id="h-rows"></div>
+      <div id="h-freezes"></div>
+      <button class="btn wide" style="margin-top:22px" onclick="loadLogs()">Show the recent log</button>
+      <div class="logbar" id="h-logbar" hidden><span class="s" id="h-logwhat"></span><button class="btn sm" onclick="copyLog()">Copy</button></div>
+      <pre id="h-log" hidden></pre>
+    </div>
+
+    <div class="sub" id="m-birthdays">
+      <div class="group" id="bdays"></div>
+      <h2 class="stitle">Add a birthday</h2>
+      <div class="group pad">
+        <input class="field" id="bd-name" placeholder="Name" autocomplete="off">
+        <div class="fieldrow"><select class="field" id="bd-m" aria-label="Month"></select><select class="field" id="bd-d" aria-label="Day" style="max-width:120px"></select></div>
+        <button class="btn primary wide" style="margin-top:14px" onclick="addBday()">Add birthday</button>
+      </div>
+      <p class="cap">The birthday party look shows the day before, the day of, and the day after.</p>
+    </div>
+
+    <div class="sub" id="m-bt">
+      <div class="group">
+        <label class="li"><span class="grow"><span class="t">Let new phones find the radio</span><span class="s">Phones you've already paired can always connect. Turn this off so neighbors can't find it.</span></span>
+          <input type="checkbox" class="switch" id="bt-vis" onchange="btToggle()"></label>
+      </div>
+      <h2 class="stitle">Connected now</h2>
+      <div class="group" id="bt-conn"></div>
+      <button class="btn wide" id="bt-off" style="margin-top:14px" onclick="btPost('disconnect','Bluetooth disconnected.')" hidden>Disconnect</button>
+      <p class="cap">Plays anything from your phone. Use the phone's volume while it's connected.</p>
+    </div>
+
+    <div class="sub" id="m-settings">
+      <div class="group">
+        <label class="li"><span class="grow"><span class="t">Phone alerts</span><span class="s">Running hot, low power, Spotify stuck or signed out.</span></span>
+          <input type="checkbox" class="switch" id="a-on" onchange="alertsToggle()"></label>
+        <button class="li tl" id="a-more" type="button" onclick="alertsSetup(true)" hidden><span class="grow s">Set up or test on this phone</span><span class="chev" id="a-more-ic"></span></button>
+        <div class="li app-only" id="a-app">
+          <span class="s" id="a-perm"></span>
+          <div class="btnrow"><button class="btn" id="a-allow" onclick="appAllow()">Allow notifications</button><button class="btn primary" onclick="alertsTest()">Send test</button></div>
+          <span class="s" style="margin-top:14px">If an alert ever shows up late, set the Radio app's battery use to Unrestricted.</span>
+          <button class="btn text" style="margin:4px 0 0 -14px" onclick="appBattery()">Battery settings</button>
+          <div id="a-log-app"></div>
+        </div>
+        <div class="li web-only" id="a-ntfy" style="display:block">
+          <ol class="steps" style="margin:0">
+            <li>Install <b>ntfy</b> from the Play Store. It's free.</li>
+            <li>Tap <b>Subscribe</b>. Or in ntfy, tap + and enter:<br><span class="topic" id="a-topic"></span></li>
+            <li>Tap <b>Send test</b>.</li>
+          </ol>
+          <div class="btnrow"><a class="btn" id="a-sub" style="text-decoration:none">Subscribe</a><button class="btn primary" onclick="alertsTest()">Send test</button></div>
+          <div id="a-log"></div>
+        </div>
+      </div>
+      <div class="group app-only" id="app-group" style="margin-top:12px">
+        <label class="li"><span class="grow"><span class="t">Phone volume buttons</span><span class="s">While this app is open, your phone's volume buttons turn the radio up and down.</span></span>
+          <input type="checkbox" class="switch" id="app-vol" onchange="appVolKeys()"></label>
+      </div>
+      <h2 class="stitle">Start-up volume</h2>
+      <div class="group pad"><div class="rangerow"><input type="range" class="r" min="5" max="60" id="s-startvol" aria-label="Start-up volume"><span class="num" id="s-startvol-n"></span></div>
+        <p class="cap" style="margin:6px 0 0">Where the volume starts when you wake the radio.</p></div>
+      <h2 class="stitle">Quiet hours</h2>
+      <div class="group">
+        <label class="li"><span class="grow"><span class="t">Cap the volume at night</span></span><input type="checkbox" class="switch" id="q-on"></label>
+        <div class="li" id="q-fields" style="display:block">
+          <div class="fieldrow" style="margin:0">
+            <label class="grow"><span class="s" style="margin:0 0 6px 4px">From</span><input type="time" class="field" id="q-start"></label>
+            <label class="grow"><span class="s" style="margin:0 0 6px 4px">Until</span><input type="time" class="field" id="q-end"></label>
+          </div>
+          <span class="s" style="margin:16px 0 0 4px">Loudest it can go</span>
+          <div class="rangerow"><input type="range" class="r" min="5" max="60" id="q-max" aria-label="Quiet hours maximum volume"><span class="num" id="q-max-n"></span></div>
+        </div>
+      </div>
+      <h2 class="stitle">Flyers goal delay</h2>
+      <div class="group pad"><div class="rangerow"><input type="range" class="r" min="0" max="90" step="5" id="s-goal" aria-label="Flyers goal delay in seconds"><span class="num" id="s-goal-n"></span></div>
+        <p class="cap" style="margin:6px 0 0">Seconds the goal light waits so it doesn't beat the TV.</p></div>
+      <h2 class="stitle">Weather</h2>
+      <div class="group">
+        <label class="li"><span class="grow"><span class="t">Weather on the screen</span><span class="s">Rain, storms, fog, snow and wind from the real weather, everywhere on the screen.</span></span><input type="checkbox" class="switch" id="w-fx" onchange="saveWeatherFx()"></label>
+        <div class="li" style="display:block">
+          <span class="s" style="margin:0 0 10px 2px" id="w-place"></span>
+          <div class="fieldrow" style="margin:0"><input class="field" type="tel" id="w-zip" placeholder="ZIP code" autocomplete="off"><button class="btn" onclick="saveZip()">Set</button></div>
+        </div>
+        <div class="li" style="display:block">
+          <span class="s" style="margin:0 0 8px 2px">Preview one for a minute and a half</span>
+          <div class="wxrow">
+            <button class="btn" onclick="wxPreview('rain')">Rain</button><button class="btn" onclick="wxPreview('drizzle')">Drizzle</button><button class="btn" onclick="wxPreview('storm')">Storm</button>
+            <button class="btn" onclick="wxPreview('fog')">Fog</button><button class="btn" onclick="wxPreview('snow')">Snow</button><button class="btn" onclick="wxPreview('wind')">Wind</button>
+            <button class="btn text" onclick="wxPreview('')">Stop</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="sub" id="m-update">
+      <div class="group">
+        <div class="li"><span class="lamp" id="au-lamp"></span><span class="grow"><span class="t" id="au-title">Version</span><span class="s" id="au-sub"></span></span><button class="btn sm" id="au-btn" onclick="autoAct()">Check now</button></div>
+        <label class="li"><span class="grow"><span class="t">Update on its own</span><span class="s">New versions come from GitHub and install overnight while nothing's playing.</span></span><input type="checkbox" class="switch" id="au-on" onchange="autoToggle()"></label>
+      </div>
+      <h2 class="stitle">From a file</h2>
+      <div class="group pad">
+        <p class="cap" style="margin:0">If Claude sends you an update file instead, save it to your phone and choose it here.</p>
+        <label class="filepick" for="u-file"><span id="u-pick-ic"></span><span id="u-pick-t">Choose the update file</span></label>
+        <input type="file" id="u-file" accept=".gz,.tgz,application/gzip,application/x-gzip,application/octet-stream" hidden>
+        <button class="btn primary wide" id="u-go" style="margin-top:12px" onclick="upload()" disabled>Install</button>
+        <p class="cap" id="u-status" style="margin:12px 0 0"></p>
+      </div>
+      <div class="group" style="margin-top:12px">
+        <div class="li"><span class="grow"><span class="t">Undo the last update</span><span class="s" id="u-ver"></span></span><button class="btn sm" id="u-back" onclick="rollback()">Go back</button></div>
+      </div>
+    </div>
+
+    <div class="sub" id="m-system">
+      <div class="group">
+        <div class="li"><span class="grow"><span class="t">Restart the radio</span><span class="s">The screen and this app restart. The music keeps playing.</span></span><button class="btn sm" onclick="sys('restart-radio')">Restart</button></div>
+        <div class="li"><span class="grow"><span class="t">Restart Spotify</span><span class="s">Use this if the radio won't show up in Spotify.</span></span><button class="btn sm" onclick="sys('restart-spotify')">Restart</button></div>
+        <div class="li"><span class="grow"><span class="t">Reboot</span><span class="s">The whole Pi restarts. It takes about a minute.</span></span><button class="btn sm" onclick="sys('reboot')">Reboot</button></div>
+        <div class="li"><span class="grow"><span class="t">Power off</span><span class="s">Safe to unplug once the screen turns white.</span></span><button class="btn sm danger" onclick="sys('poweroff')">Power off</button></div>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+
+<div id="dock"><div class="dock-in">
+  <div id="vcap" hidden></div>
+  <div class="vol">
+    <button class="vbtn" onclick="volStep(-2)" aria-label="Volume down" id="b-vdown"></button>
+    <div class="pill" id="vpill" role="slider" tabindex="0" aria-label="Volume" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+      <div class="fill" id="vfill"></div><span class="tick" id="vtick" hidden></span>
+      <span class="spk" id="vspk"></span><span class="vn" id="vol-n">–</span>
+    </div>
+    <button class="vbtn" onclick="volStep(2)" aria-label="Volume up" id="b-vup"></button>
+  </div>
+  <nav id="nav" aria-label="Pages"></nav>
+</div></div>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<dialog id="sleep-sheet" class="sheet"><form method="dialog" class="sheet-in">
+  <h3>Sleep timer</h3>
+  <div class="seg" id="sleep-seg"></div>
+  <p class="cap" id="sleep-note"></p>
+  <button class="btn wide" type="button" id="b-sleep" style="margin-top:20px" onclick="sleepWake()">Put the radio to sleep now</button>
+  <button class="btn text wide" value="close" style="margin-top:6px">Close</button>
+</form></dialog>
+
+<dialog id="sheet"><form method="dialog" class="sheet-in">
+  <h3 id="sh-title"></h3><p id="sh-text"></p>
+  <input class="field" id="sh-input" autocomplete="off" hidden>
+  <div class="btnrow"><button class="btn primary" value="ok" id="sh-ok">OK</button><button class="btn" value="cancel" formnovalidate>Cancel</button></div>
+</form></dialog>
+
+<script>
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
+// The Radio Android app shows this page and adds window.RadioApp (notifications, volume keys, finding the radio again).
+const APP = window.RadioApp || null;
+if(APP) document.documentElement.classList.add("in-app");
+
+// ---------- icons
+const I = {
+  note:'<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
+  faders:'<path d="M6 4v5M6 13v7M12 4v9M12 17v3M18 4v3M18 11v9M3.5 11h5M9.5 15h5M15.5 9h5"/>',
+  mixes:'<path d="M3 6h12M3 11h12M3 16h7"/><path d="M19 4v11.5"/><circle cx="16.5" cy="16" r="2.5"/>',
+  palette:'<path d="M12 3a9 9 0 1 0 0 18c1 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16a5 5 0 0 0 5-5c0-4-4-7.6-9-7.6z"/><circle cx="7.5" cy="11.5" r="1.1"/><circle cx="10" cy="7.5" r="1.1"/><circle cx="14.5" cy="7.5" r="1.1"/><circle cx="17" cy="11" r="1.1"/>',
+  more:'<circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/>',
+  pulse:'<path d="M3 12h4l2.5-6 4 12 2.5-6H21"/>',
+  cake:'<path d="M4 20.5h16M5.5 20.5V13a1.5 1.5 0 0 1 1.5-1.5h10a1.5 1.5 0 0 1 1.5 1.5v7.5"/><path d="M5.5 15.5c1.5 1.2 2.7 1.2 4.2 0s2.7-1.2 4.2 0 2.7 1.2 4.2 0"/><path d="M12 11.5V8"/><path d="M12 5.8c-.8-.6-.8-1.6 0-2.8.8 1.2.8 2.2 0 2.8z"/>',
+  bt:'<path d="M7 7.5l10 9-5 4.5v-18l5 4.5-10 9"/>',
+  gear:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"/>',
+  download:'<path d="M12 3.5v11M7.5 10l4.5 4.5 4.5-4.5M4 16.5v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>',
+  power:'<path d="M12 3v9M6.4 6.6a8 8 0 1 0 11.2 0"/>',
+  chev:'<path d="M9 6l6 6-6 6"/>',
+  back:'<path d="M15 5l-7 7 7 7"/>',
+  down:'<path d="M6 9l6 6 6-6"/>',
+  up:'<path d="M12 19V5M6 11l6-6 6 6"/>',
+  dn:'<path d="M12 5v14M6 13l6 6 6-6"/>',
+  pencil:'<path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3z"/><path d="M13.5 7.5l3 3"/>',
+  x:'<path d="M6 6l12 12M18 6L6 18"/>',
+  minus:'<path d="M5 12h14"/>',
+  plus:'<path d="M12 5v14M5 12h14"/>',
+  moon:'<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
+  file:'<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 11v6M9 14l3 3 3-3"/>',
+};
+const svg = p => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+const FILL = {
+  play:'<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8.5 5.2v13.6a1 1 0 0 0 1.53.85l10.6-6.8a1 1 0 0 0 0-1.7L10.03 4.35A1 1 0 0 0 8.5 5.2z"/></svg>',
+  pause:'<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4.5" width="4.2" height="15" rx="1.6"/><rect x="13.8" y="4.5" width="4.2" height="15" rx="1.6"/></svg>',
+  prev:'<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="4.5" y="5" width="2.8" height="14" rx="1.3"/><path d="M19.5 6.3v11.4a1 1 0 0 1-1.55.84l-8.6-5.7a1 1 0 0 1 0-1.68l8.6-5.7a1 1 0 0 1 1.55.84z"/></svg>',
+  next:'<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="16.7" y="5" width="2.8" height="14" rx="1.3"/><path d="M4.5 6.3v11.4a1 1 0 0 0 1.55.84l8.6-5.7a1 1 0 0 0 0-1.68l-8.6-5.7A1 1 0 0 0 4.5 6.3z"/></svg>',
+  spk:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 9.3v5.4h3.8l4.7 4V5.3l-4.7 4H3.5z" fill="currentColor"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18.3 6.3a8 8 0 0 1 0 11.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+  mute:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 9.3v5.4h3.8l4.7 4V5.3l-4.7 4H3.5z" fill="currentColor"/><path d="M16 9.5l5 5M21 9.5l-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+};
+
+// ---------- small helpers
+function store(k, v){ try{ if(v===undefined) return localStorage.getItem(k); localStorage.setItem(k, v); }catch(e){ return null; } }
+function esc(s){ return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function mmss(s){ s = Math.max(0, Math.floor(s || 0)); return Math.floor(s/60) + ":" + String(s % 60).padStart(2, "0"); }
+function when(ts){ return new Date(ts*1000).toLocaleString([], {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"}); }
+function toast(msg){ const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("on"), 2800); }
+
+let online = true, lostT = null, updating = false;
+function setOnline(v){
+  if(v !== online){ online = v; $("#offline").hidden = v; if(!v) setLit(false); }
+  // in the app: offline for a while (and not because an update is restarting it) -> the app goes looking for the radio
+  if(!APP) return;
+  if(v){ clearTimeout(lostT); lostT = null; }
+  else if(!lostT && !updating){ lostT = setTimeout(() => { lostT = null; if(!online && !updating){ try{ APP.lost(); }catch(e){} } }, 8000); }
+}
+function expectRestart(seconds){ updating = true; clearTimeout(lostT); lostT = null; setTimeout(() => { updating = false; }, seconds * 1000); }
+async function api(path, body, extra={}){
+  const opt = body === undefined ? {cache:"no-store"} : {method:"POST", headers:{"Content-Type":"application/json", ...extra}, body:JSON.stringify(body)};
+  let r;
+  try{ r = await fetch(path, opt); }catch(e){ setOnline(false); throw new Error("Can't reach the radio."); }
+  setOnline(true);
+  const j = await r.json().catch(() => ({}));
+  if(!r.ok || j.ok === false) throw new Error(j.error || `The radio answered with error ${r.status}.`);
+  return j;
+}
+
+// ---------- bottom sheet: ask({title, text, input:{value,placeholder,type,inputmode}, ok, danger})
+function ask({title, text="", input=null, ok="OK", danger=false}){
+  const d = $("#sheet"), inp = $("#sh-input"), okb = $("#sh-ok");
+  $("#sh-title").textContent = title;
+  $("#sh-text").textContent = text; $("#sh-text").hidden = !text;
+  inp.hidden = !input;
+  if(input){ inp.type = input.type || "text"; inp.value = input.value || ""; inp.placeholder = input.placeholder || ""; inp.inputMode = input.inputmode || "text"; }
+  okb.textContent = ok; okb.className = "btn " + (danger ? "danger-fill" : "primary");
+  return new Promise(res => {
+    d.onclose = () => { const yes = d.returnValue === "ok"; res(yes ? (input ? inp.value.trim() : true) : null); };
+    d.returnValue = "";
+    d.showModal();
+    if(input) setTimeout(() => { inp.focus(); inp.select(); }, 60);
+  });
+}
+$("#sheet").addEventListener("click", e => { if(e.target.id === "sheet") $("#sheet").close("cancel"); });
+
+async function getPin(){
+  let p = store("pin");
+  if(!p){
+    p = await ask({title:"Enter the PIN", text:"Updates and power controls need it.", input:{type:"password", inputmode:"numeric", placeholder:"PIN"}, ok:"Continue"});
+    if(p) store("pin", p);
+  }
+  return p || "";
+}
+async function pinned(path, body){
+  const p = await getPin(); if(!p) throw new Error("The PIN is needed for that.");
+  try{ return await api(path, body, {"X-Pin": p}); }
+  catch(e){ if(/PIN/i.test(e.message)){ store("pin", ""); throw new Error("Wrong PIN. Try again."); } throw e; }
+}
+
+// ---------- navigation
+const NAV = [["now","Playing",I.note],["sound","Sound",I.faders],["mixes","Mixes",I.mixes],["themes","Themes",I.palette],["more","More",I.more]];
+let page = "now";
+function buildNav(){
+  $("#nav").innerHTML = NAV.map(([id,l,ic]) => `<button data-p="${id}" onclick="go('${id}')"><span class="ic">${svg(ic)}</span>${l}</button>`).join("");
+}
+function go(p){
+  if(!NAV.some(n => n[0] === p)) p = "now";
+  page = p; store("page", p);
+  $$(".page").forEach(s => s.classList.toggle("on", s.id === "p-" + p));
+  $$("#nav button").forEach(b => { const on = b.dataset.p === p; b.classList.toggle("on", on); if(on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
+  document.body.classList.toggle("ambient", p === "now" && !!artUrl);
+  if(p === "sound") loadEq();
+  if(p === "mixes" || p === "now") loadMixes();
+  if(p === "themes") loadThemes();
+  if(p === "more") moreHome();
+  window.scrollTo(0, 0);
+  loadNow();
+}
+
+// ---------- the nameplate (lit = on air)
+let lit = null;
+function setLit(v){ if(v === lit) return; lit = v; $("#plate-wrap").classList.toggle("lit", !!v); }
+
+// ---------- now playing
+let nowState = {}, artUrl = null, pageVer = null;
+async function loadNow(){
+  let n; try{ n = await api("/api/now"); }catch(e){ return; }
+  // an update brought a new version of this app: load it (when nothing's open or being typed)
+  if(n.page){
+    if(pageVer === null) pageVer = n.page;
+    else if(n.page !== pageVer && !$("#sheet").open && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))){
+      location.reload(); return;
+    }
+  }
+  nowState = n;
+  const live = !!n.playing && !n.asleep;
+  setLit(live);
+  $("#t-name").textContent = n.name || (n.asleep ? "The radio is asleep" : "Nothing playing");
+  $("#t-artist").textContent = n.artist || (n.name ? "" : n.asleep ? "Hold the knob to wake it." : "Press the knob or pick a mix.");
+  setArt(n.art || null);
+  WV.pos = n.progress || 0; WV.dur = n.duration || 0; WV.playing = live; WV.ts = performance.now();
+  $("#t-dur").textContent = n.duration ? mmss(n.duration) : "";
+  $("#b-play").innerHTML = n.playing ? FILL.pause : FILL.play;
+  $("#b-play").setAttribute("aria-label", n.playing ? "Pause" : "Play");
+  if(Date.now() - volBusy > 2500 && n.volume != null) setVol(n.volume, false);
+  setCap(n.quiet_cap);
+  renderSleep(n.sleep_timer, n.asleep);
+}
+function setArt(url){
+  if(url === artUrl) return;
+  artUrl = url;
+  const a = $("#art");
+  a.classList.toggle("empty", !url);
+  a.style.backgroundImage = url ? `url("${url}")` : "";
+  if(url) $("#ambient").style.backgroundImage = `url("${url}")`;
+  document.body.classList.toggle("ambient", page === "now" && !!url);
+}
+async function ctl(action, value){
+  try{ await api("/api/control", {action, value}); setTimeout(loadNow, 600); }catch(e){ toast(e.message); }
+}
+
+// ---------- volume pill (drag like Android's: moves from where it is, a tap never jumps it)
+let vol = 0, volBusy = 0, volT;
+function setVol(v, send=true){
+  v = Math.max(0, Math.min(100, Math.round(v)));
+  if(send && nowState.quiet_cap != null) v = Math.min(v, nowState.quiet_cap);
+  vol = v;
+  $("#vfill").style.width = `calc(50px + (100% - 50px) * ${v / 100})`;
+  $("#vpill").classList.toggle("mute", v === 0);
+  $("#vpill").setAttribute("aria-valuenow", v);
+  $("#vol-n").textContent = v;
+  $("#vspk").innerHTML = v === 0 ? FILL.mute : FILL.spk;
+  if(send){
+    volBusy = Date.now(); clearTimeout(volT);
+    volT = setTimeout(() => api("/api/control", {action:"volume", value:v}).catch(e => toast(e.message)), 150);
+  }
+}
+function volStep(d){ setVol(vol + d); }
+(function(){
+  const p = $("#vpill"); let x0 = 0, v0 = 0, w = 1, drag = false;
+  p.addEventListener("pointerdown", e => { drag = true; x0 = e.clientX; v0 = vol; w = Math.max(80, p.clientWidth - 50); p.setPointerCapture(e.pointerId); p.classList.add("drag"); });
+  p.addEventListener("pointermove", e => { if(!drag) return; const v = Math.round(v0 + (e.clientX - x0) / w * 100); if(v !== vol) setVol(v); });
+  const end = () => { drag = false; p.classList.remove("drag"); };
+  p.addEventListener("pointerup", end); p.addEventListener("pointercancel", end);
+  p.addEventListener("keydown", e => {
+    if(e.key === "ArrowRight" || e.key === "ArrowUp"){ volStep(2); e.preventDefault(); }
+    if(e.key === "ArrowLeft" || e.key === "ArrowDown"){ volStep(-2); e.preventDefault(); }
+  });
+})();
+function setCap(cap){
+  const t = $("#vtick"), c = $("#vcap");
+  t.hidden = c.hidden = cap == null;
+  if(cap != null){ t.style.left = `calc(50px + (100% - 50px) * ${cap / 100})`; c.textContent = `Quiet hours: the volume tops out at ${cap}`; }
+}
+
+// ---------- sleep
+let sleepPick = null, sleepUntil = null;
+function openSleep(){ const d = $("#sleep-sheet"); if(!d.open) d.showModal(); }
+$("#sleep-sheet").addEventListener("click", e => { if(e.target.id === "sleep-sheet") e.target.close(); });   // tap outside to close
+function renderSleep(until, asleep){
+  const opts = [[0,"Off"],[15,"15 min"],[30,"30 min"],[60,"1 hr"],[90,"1½ hr"]];
+  const left = until ? Math.max(1, Math.round((until*1000 - Date.now()) / 60000)) : 0;
+  sleepUntil = until; renderChips();
+  $("#sleep-seg").innerHTML = opts.map(([m,l]) => `<button class="${(until ? m === sleepPick : m === 0) ? "on" : ""}" onclick="setSleep(${m})">${l}</button>`).join("");
+  $("#sleep-note").textContent = until ? `Going to sleep in about ${left} min. The music fades out over the last 30 seconds.`
+                                       : "The music fades out over the last 30 seconds, then the radio sleeps.";
+  const b = $("#b-sleep"); b.textContent = asleep ? "Wake the radio" : "Put the radio to sleep now"; b.dataset.act = asleep ? "wake" : "sleep";
+}
+async function setSleep(m){
+  sleepPick = m;
+  try{ const r = await api("/api/sleep-timer", {minutes:m}); renderSleep(r.sleep_timer, nowState.asleep); toast(m ? `The radio will sleep in ${m} minutes.` : "Sleep timer off."); }
+  catch(e){ toast(e.message); }
+}
+function sleepWake(){ $("#sleep-sheet").close(); ctl($("#b-sleep").dataset.act || "sleep"); }
+
+// ---------- squiggly progress line: a ripple while it plays, flat when paused
+const WV = {pos:0, dur:0, playing:false, ts:0, amp:0, phase:0, last:0};
+function waveFrame(t){
+  requestAnimationFrame(waveFrame);
+  if(page !== "now" || document.hidden){ WV.last = t; return; }
+  const c = $("#wave"), dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth, h = c.clientHeight; if(!w) return;
+  if(c.width !== Math.round(w * dpr)){ c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+  const dt = Math.min(0.1, (t - (WV.last || t)) / 1000); WV.last = t;
+  WV.amp += (((WV.playing && !REDUCED) ? 3.6 : 0) - WV.amp) * Math.min(1, dt * 5);
+  if(WV.playing) WV.phase += dt * 4.2;
+  const pos = Math.min(WV.dur, WV.pos + (WV.playing ? (t - WV.ts) / 1000 : 0));
+  const frac = WV.dur ? pos / WV.dur : 0;
+  $("#t-pos").textContent = WV.dur ? mmss(pos) : "";
+  const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  const pad = 10, mid = h / 2, x = pad + (w - 2*pad) * frac;
+  g.lineCap = "round"; g.lineWidth = 4;
+  if(x + 12 < w - pad){ g.strokeStyle = "rgba(250,240,225,.16)"; g.beginPath(); g.moveTo(x + 12, mid); g.lineTo(w - pad, mid); g.stroke(); }
+  if(x > pad + 1){
+    g.strokeStyle = "#ce2e26"; g.beginPath();
+    for(let px = pad; px <= x; px += 1.5){
+      const fade = Math.min(1, (x - px) / 14);
+      const y = mid + Math.sin((px / 26) * Math.PI * 2 - WV.phase) * WV.amp * fade;
+      if(px === pad) g.moveTo(px, y); else g.lineTo(px, y);
+    }
+    g.stroke();
+  }
+  if(WV.dur){ g.fillStyle = "#faf0e1"; g.beginPath(); g.arc(Math.max(pad, x), mid, 7, 0, Math.PI * 2); g.fill(); }
+}
+requestAnimationFrame(waveFrame);
+
+// ---------- sound: presets + faders
+// Bass, Mids and Treble share one scale (-6 to +4 dB), so 0 dB sits at the same height on all three;
+// each rail only runs as far as that fader can go. Level (-12 to 0) is its own slider underneath.
+const SL = [["bass","Bass",-6,4],["mids","Mids",-4,4],["treble","Treble",-6,4]];
+const VLO = -6, VHI = 4;
+const fv = {bass:0, mids:0, treble:0, level:0};
+const FT_H = 180, FT_PAD = 12;
+const fy = val => FT_PAD + (VHI - val) / (VHI - VLO) * (FT_H - 2*FT_PAD);
+function buildFaders(){
+  $("#faders").innerHTML = SL.map(([k,l,lo,hi]) => `<div class="fader"><span class="fv" id="fv-${k}"></span>
+    <div class="ftrack" id="ft-${k}" role="slider" tabindex="0" aria-label="${l}" aria-valuemin="${lo}" aria-valuemax="${hi}">
+      <span class="frail" style="top:${fy(hi)}px;height:${fy(lo) - fy(hi)}px"></span><span class="fzero"></span><span class="ffill"></span><span class="fcap"></span></div><span class="fl">${l}</span></div>`).join("");
+  SL.forEach(([k,,lo,hi]) => {
+    const t = $("#ft-" + k); let drag = false;
+    const fromY = y => { const r = t.getBoundingClientRect(); const f = Math.max(0, Math.min(1, (y - r.top - FT_PAD) / (r.height - 2*FT_PAD))); return VHI - f * (VHI - VLO); };
+    t.addEventListener("pointerdown", e => { drag = true; t.setPointerCapture(e.pointerId); setF(k, fromY(e.clientY)); });
+    t.addEventListener("pointermove", e => { if(drag) setF(k, fromY(e.clientY)); });
+    t.addEventListener("pointerup", () => drag = false); t.addEventListener("pointercancel", () => drag = false);
+    t.addEventListener("keydown", e => { const d = {ArrowUp:.5, ArrowRight:.5, ArrowDown:-.5, ArrowLeft:-.5}[e.key]; if(d){ setF(k, fv[k] + d); e.preventDefault(); } });
+    setF(k, 0);
+  });
+  $("#lvl").addEventListener("input", e => setLevel(+e.target.value));
+  setLevel(0);
+}
+const dbText = v => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v);
+function setF(k, v){
+  if(k === "level") return setLevel(v);
+  const [, , lo, hi] = SL.find(s => s[0] === k);
+  v = Math.max(lo, Math.min(hi, Math.round(v * 2) / 2)); fv[k] = v;
+  const t = $("#ft-" + k);
+  const yz = fy(0), yv = fy(v);
+  t.querySelector(".fzero").style.top = (yz - 1) + "px";
+  const f = t.querySelector(".ffill"); f.style.top = Math.min(yz, yv) + "px"; f.style.height = Math.abs(yz - yv) + "px";
+  t.querySelector(".fcap").style.top = yv + "px";
+  t.setAttribute("aria-valuenow", v);
+  $("#fv-" + k).innerHTML = dbText(v) + "<small>dB</small>";
+}
+function setLevel(v){
+  v = Math.max(-12, Math.min(0, Math.round(v * 2) / 2)); fv.level = v;
+  const el = $("#lvl"); el.value = v; paint(el);
+  $("#lvl-n").innerHTML = dbText(v) + "<small style='font:12px/1 var(--sans);color:var(--ink3);margin-left:3px'>dB</small>";
+}
+function sliders(){ return {...fv}; }
+function setSliders(o){ SL.forEach(([k]) => setF(k, (o && o[k]) || 0)); setLevel((o && o.level) || 0); }
+function resetSliders(){ setSliders({}); }
+const fmtDb = v => (v > 0 ? "+" : "") + v;
+let eq = null, fadersSeeded = false;
+async function loadEq(){
+  eq = await api("/api/eq").catch(e => (toast(e.message), null)); if(!eq) return;
+  $("#presets").innerHTML = eq.presets.map(p => `<button class="li preset" onclick="applyPreset('${p.mode}')" aria-pressed="${eq.current === p.mode}">
+      <span class="lamp ${eq.current === p.mode ? "on" : ""}"></span><span class="grow"><span class="pn">${esc(p.name)}</span><span class="s">${esc(p.about)}</span></span></button>`).join("");
+  $("#eq-loud").checked = !!eq.loud;
+  if(!fadersSeeded && eq.current === "custom" && eq.sliders) setSliders(eq.sliders);
+  fadersSeeded = true;
+  const c = eq.custom || [];
+  $("#custom-wrap").hidden = !c.length;
+  $("#customs").innerHTML = c.map((s,i) => `<div class="li preset">
+      <button class="lamp-btn" onclick="applySaved(${i})" aria-label="Use ${esc(s.name)}"><span class="lamp ${eq.current === "custom" && eq.label === s.name ? "on" : ""}"></span></button>
+      <button class="grow tl" onclick="applySaved(${i})"><span class="pn">${esc(s.name)}</span><span class="s">Bass ${fmtDb(s.bass)}, mids ${fmtDb(s.mids)}, treble ${fmtDb(s.treble)}, level ${fmtDb(s.level)}</span></button>
+      <button class="icon-btn" onclick="loadSaved(${i})" aria-label="Edit ${esc(s.name)}">${svg(I.pencil)}</button>
+      <button class="icon-btn" onclick="delSaved(${i})" aria-label="Delete ${esc(s.name)}">${svg(I.x)}</button></div>`).join("");
+}
+async function setLoud(){
+  const on = $("#eq-loud").checked;
+  toast("Changing the sound…");
+  try{ await api("/api/eq", {loud:on}); toast(on ? "Louder is on." : "Louder is off."); }catch(e){ toast(e.message); }
+  loadEq();
+}
+async function applyPreset(mode){
+  toast("Changing the sound…");
+  try{ const r = await api("/api/eq", {mode}); toast(`${r.label} is on.`); loadEq(); }catch(e){ toast(e.message); }
+}
+async function tryCustom(name){
+  toast("Changing the sound…");
+  try{ const r = await api("/api/eq", {custom:sliders(), name:name || "Custom"}); toast(`${r.label} is on. Have a listen.`); loadEq(); }catch(e){ toast(e.message); }
+}
+async function saveCustom(){
+  const name = await ask({title:"Save this sound", text:"Name it so you can find it later.", input:{placeholder:"Name, like Kitchen"}, ok:"Save"});
+  if(!name) return;
+  try{ await api("/api/eq", {action:"save", name, custom:sliders()}); await tryCustom(name); }catch(e){ toast(e.message); }
+}
+function loadSaved(i){ setSliders(eq.custom[i]); $("#faders").scrollIntoView({behavior:"smooth", block:"center"}); toast(`${eq.custom[i].name} is on the faders. Adjust it, then tap Try it.`); }
+async function applySaved(i){ setSliders(eq.custom[i]); await tryCustom(eq.custom[i].name); }
+async function delSaved(i){
+  const n = eq.custom[i].name;
+  if(!await ask({title:`Delete ${n}?`, ok:"Delete", danger:true})) return;
+  try{ await api("/api/eq", {action:"delete", name:n}); toast(`${n} deleted.`); loadEq(); }catch(e){ toast(e.message); }
+}
+
+// ---------- mixes
+const KIND = {playlist:"Playlist", album:"Album", artist:"Artist radio", show:"Podcast"};
+let mixes = [], mixDefault = "", mixDefaultName = "Radio playlist", mixEditing = false;
+async function loadMixes(){
+  const r = await api("/api/mixes").catch(e => (toast(e.message), null)); if(!r) return;
+  mixes = r.mixes; mixDefault = r.default; mixDefaultName = r.default_name || "Radio playlist"; renderMixes();
+}
+function renderMixes(){
+  const rows = [{name:mixDefaultName, uri:mixDefault, fixed:true}].concat(mixes);
+  $("#mixes").innerHTML = rows.map((m, j) => { const i = j - 1; return `<div class="li mix">
+      <span class="num">${j + 1}</span>
+      <span class="grow"><span class="t">${esc(m.name)}</span><span class="s">${m.fixed ? "The default, always first" : (KIND[(m.uri || "").split(":")[1]] || "Spotify")}</span></span>
+      ${m.fixed ? `<span class="edit-tools"><button class="icon-btn" onclick="renameDefault()" aria-label="Rename the default">${svg(I.pencil)}</button></span>` : `<span class="edit-tools">
+        <button class="icon-btn" onclick="makeDefault(${i})" aria-label="Make ${esc(m.name)} the default"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3 6.1 20.6l1.3-6.6L2.5 9.4l6.6-.8z"/></svg></button>
+        <button class="icon-btn" onclick="mixAct('up',${i})" ${i === 0 ? "disabled" : ""} aria-label="Move ${esc(m.name)} up">${svg(I.up)}</button>
+        <button class="icon-btn" onclick="mixAct('down',${i})" ${i === mixes.length - 1 ? "disabled" : ""} aria-label="Move ${esc(m.name)} down">${svg(I.dn)}</button>
+        <button class="icon-btn" onclick="renameMix(${i})" aria-label="Rename ${esc(m.name)}">${svg(I.pencil)}</button>
+        <button class="icon-btn" onclick="delMix(${i})" aria-label="Remove ${esc(m.name)}">${svg(I.x)}</button></span>`}
+      <button class="play-btn" onclick="${m.fixed ? "playDefault()" : `mixAct('play',${i})`}" aria-label="Play ${esc(m.name)}">${FILL.play}</button></div>`; }).join("");
+  renderChips();
+  $("#mixes").classList.toggle("editing", mixEditing);
+  $("#mix-edit").textContent = mixEditing ? "Done" : "Edit";
+}
+// the Playing page's one row: the sleep chip first, then every mix (tap to play)
+function renderChips(){
+  const el = $("#np-chips"); if(!el) return;
+  const left = sleepUntil ? Math.max(1, Math.round((sleepUntil*1000 - Date.now()) / 60000)) : 0;
+  const sleepChip = `<button class="chip sleep ${left ? "set" : ""}" onclick="openSleep()" aria-label="Sleep timer${left ? `, ${left} minutes left` : ""}">${svg(I.moon)}${left ? `${left} min` : "Sleep"}</button>`;
+  const rows = [{name:mixDefaultName, fixed:true}].concat(mixes);
+  const html = sleepChip + rows.map((m, j) => `<button class="chip play" onclick="${m.fixed ? "playDefault()" : `mixAct('play',${j - 1})`}" aria-label="Play ${esc(m.name)}">${FILL.play}${esc(m.name)}</button>`).join("");
+  if(el._html !== html){ el._html = html; el.innerHTML = html; }   // only redraw when something changed: keeps the row where you swiped it
+}
+function toggleMixEdit(){ mixEditing = !mixEditing; renderMixes(); }
+async function mixAct(action, index, extra={}){
+  const name = mixes[index] && mixes[index].name;
+  try{ await api("/api/mixes", {action, index, ...extra}); if(action === "play") toast(`Starting ${name}.`); loadMixes(); }catch(e){ toast(e.message); }
+}
+async function playDefault(){ try{ await api("/api/mixes", {action:"play", uri:mixDefault, name:mixDefaultName}); toast(`Starting ${mixDefaultName}.`); }catch(e){ toast(e.message); } }
+async function renameMix(i){ const n = await ask({title:"Rename mix", input:{value:mixes[i].name}, ok:"Rename"}); if(n) mixAct("rename", i, {name:n}); }
+async function delMix(i){ if(await ask({title:`Remove ${mixes[i].name}?`, text:"It comes off this list and out of the knob's triple press.", ok:"Remove", danger:true})) mixAct("delete", i); }
+async function makeDefault(i){
+  if(await ask({title:`Make ${mixes[i].name} the default?`, text:`The radio starts from it, and ${mixDefaultName} moves down into your list.`, ok:"Make default"})) mixAct("setdefault", i);
+}
+async function renameDefault(){ const n = await ask({title:"Rename the default", input:{value:mixDefaultName}, ok:"Rename"}); if(n) mixAct("rename_default", 0, {name:n}); }
+async function addMix(asDefault){
+  const name = $("#mix-name").value.trim();
+  try{ await api("/api/mixes", {action:asDefault === true ? "newdefault" : "add", link:$("#mix-link").value, name}); toast(asDefault === true ? `${name || "It"} is now the default.` : `${name || "New mix"} added.`); $("#mix-link").value = $("#mix-name").value = ""; loadMixes(); }
+  catch(e){ toast(e.message); }
+}
+
+// ---------- themes: each tile wears its theme's real colors (night and day), straight from the radio's theme files
+const PAL = {
+  off:{n:[[17,17,18],[58,50,42],[250,240,225]], d:[[231,217,182],[246,238,216],[28,22,16]]},
+  halloween:{n:[[13,8,19],[46,26,50],[255,150,54]], d:[[229,216,192],[246,238,218],[36,24,30]]},
+  thanksgiving:{n:[[20,11,8],[66,34,16],[250,190,100]], d:[[238,226,200],[250,242,222],[74,36,22]]},
+  christmas:{n:[[10,24,18],[34,62,44],[240,206,138]], d:[[226,220,196],[244,238,214],[26,64,42]]},
+  newyear:{n:[[10,10,26],[42,36,72],[252,230,170]], d:[[240,235,224],[252,250,244],[36,36,64]]},
+  valentines:{n:[[26,8,14],[76,22,36],[255,198,190]], d:[[246,232,228],[253,245,242],[122,22,38]]},
+  mothersday:{n:[[32,14,28],[88,38,66],[255,212,222]], d:[[248,237,231],[255,250,246],[132,36,70]]},
+  fathersday:{n:[[24,18,14],[84,58,30],[255,226,176]], d:[[240,232,214],[250,246,234],[34,70,50]]},
+  stpats:{n:[[8,22,16],[26,58,40],[246,214,130]], d:[[236,242,222],[250,252,240],[20,86,46]]},
+  easter:{n:[[18,20,40],[52,52,96],[236,226,252]], d:[[238,244,230],[250,253,244],[46,92,58]]},
+  july4:{n:[[10,16,38],[34,44,86],[248,236,208]], d:[[222,234,244],[244,249,253],[26,42,88]]},
+  birthday:{n:[[30,12,34],[78,34,76],[255,216,172]], d:[[250,244,234],[255,252,246],[118,36,88]]},
+  flyers:{n:[[9,8,8],[44,24,14],[255,104,34]], d:null},
+  daytona:{n:[[8,12,30],[26,32,64],[250,240,214]], d:[[146,192,232],[212,230,248],[22,34,70]]},
+  indy:{n:[[8,12,30],[26,32,64],[250,240,214]], d:[[146,192,232],[212,230,248],[22,34,70]]},
+};
+let th = null;
+async function loadThemes(){
+  th = await api("/api/themes").catch(e => (toast(e.message), null)); if(!th) return;
+  const dn = [[null,"Real time"],[false,"Day"],[true,"Night"]];
+  $("#daynight").innerHTML = dn.map(([v,l]) => `<button class="${th.night === v ? "on" : ""}" onclick="setTheme(th.override, ${v})">${l}</button>`).join("");
+  const night = th.night !== false;
+  $("#themes").innerHTML = th.themes.map(t => tile(t, night)).join("");
+  const showing = th.themes.find(t => t.id === th.showing);
+  $("#theme-now").textContent = `On the radio now: ${showing ? showing.name : "Plain"}` + (th.override === null && th.night === null ? ", picked by the calendar." : ".");
+}
+function tile(t, night){
+  const auto = t.id === null, key = auto ? (th.showing || "off") : t.id;
+  const p = PAL[key] || PAL.off;
+  const [bg, glow, ink] = (night || !p.d) ? p.n : p.d;
+  const rgb = a => `rgb(${a.join(",")})`;
+  const on = th.override === t.id;
+  const sub = auto ? "Follows the calendar" : t.id === "flyers" ? "Night only" : "";
+  return `<button class="tile ${auto ? "wide" : ""} ${on ? "on" : ""}" aria-pressed="${on}"
+     style="background:radial-gradient(130% 120% at 18% 125%, ${rgb(glow)} 0%, ${rgb(bg)} 70%);color:${rgb(ink)}"
+     onclick="setTheme(${t.id === null ? "null" : `'${t.id}'`}, th.night)">
+     ${on ? '<span class="lamp on"></span>' : ""}<span class="n">${esc(t.name)}</span>${sub ? `<span class="d">${sub}</span>` : ""}</button>`;
+}
+async function setTheme(theme, night){ try{ th = await api("/api/themes", {theme, night}); loadThemes(); toast("It's on the radio now."); }catch(e){ toast(e.message); } }
+
+// ---------- more
+const MORE = [
+  ["health","Health","How the radio and Spotify are doing",I.pulse,() => loadHealth()],
+  ["birthdays","Birthdays","The party look for family birthdays",I.cake,() => loadBdays()],
+  ["bt","Bluetooth","Play any app through the radio",I.bt,() => loadBt()],
+  ["settings","Settings","Alerts, quiet hours, start-up volume, weather",I.gear,() => loadSettings()],
+  ["update","Updates","Version, and updates from GitHub",I.download,() => loadUpdate()],
+  ["system","System","Restart, reboot or power off",I.power,() => {}],
+];
+function buildMore(){
+  $("#more-list").innerHTML = MORE.map(([id,t,s,ic]) => `<button class="li" onclick="openMore('${id}')"><span class="mi">${svg(ic)}</span>
+    <span class="grow"><span class="t">${t}</span><span class="s">${s}</span></span><span class="chev">${svg(I.chev)}</span></button>`).join("");
+}
+function moreHome(){ $("#more-home").hidden = false; $("#more-sub").hidden = true; }
+function openMore(id){
+  const m = MORE.find(x => x[0] === id); if(!m) return;
+  $("#more-home").hidden = true; $("#more-sub").hidden = false;
+  $("#sub-title").textContent = m[1];
+  $$(".sub").forEach(s => s.hidden = s.id !== "m-" + id);
+  window.scrollTo(0, 0);
+  m[4]();
+}
+
+// health
+const LV = {0:"g", 1:"w", 2:"b"};
+const PLAIN = {"LINK":"Talking to Spotify", "LOGIN":"Spotify sign-in", "LIVE TEST":"Spotify check", "RADIO":"Shows up in Spotify",
+  "RASPOTIFY":"Spotify player", "AUTO-FIX":"Auto-fix", "ERRORS":"Errors", "LAST ERROR":"Last error", "HOLD":"Spotify pause",
+  "TEMP":"Temperature", "POWER":"Power supply", "CPU / MEMORY":"Workload", "CPU":"Workload", "MEMORY":"Memory", "SD CARD":"Storage",
+  "WIFI":"Wi-Fi", "IP":"Network address", "INTERNET":"Internet", "CLOCK":"Clock", "UPTIME":"Running for", "RADIO APP":"Radio program",
+  "SOUND CARD":"Amp", "OUTPUT":"Sound", "MIXER":"Volume control", "RADIO VOLUME":"Volume", "CRACKLES":"Crackles", "WEATHER":"Weather"};
+function plainValue(label, v){
+  v = String(v ?? "");
+  if(label === "WIFI"){                                   // "-58dBm" means little; say how strong it is
+    const m = v.match(/(-?\d+)\s*dBm/);
+    if(m){ const d = +m[1], name = v.replace(m[0], "").trim();
+      return `${d > -60 ? "Strong" : d > -70 ? "Good" : d > -80 ? "Weak" : "Very weak"} signal<small>${esc(name)} · ${d} dBm</small>`; }
+  }
+  if(/[A-Z]{3,}/.test(v) && v === v.toUpperCase()) v = (v.charAt(0) + v.slice(1).toLowerCase()).replace(/spotify/g, "Spotify");   // "NOT RUNNING" -> "Not running"
+  return esc(v);
+}
+let freezes = [];
+async function loadHealth(){
+  const h = await api("/api/health").catch(e => (toast(e.message), null)); if(!h) return;
+  $("#h-sum").textContent = h.summary; $("#h-lamp").className = "lamp " + (LV[h.level] || "");
+  const sec = (title, rows) => rows && rows.length ? `<h2 class="stitle">${title}</h2><div class="group">` + rows.map(r =>
+    `<div class="li kv"><span class="lamp ${LV[r.level] || ""}"></span><span class="grow k">${esc(PLAIN[r.label] || r.label)}</span><span class="v">${plainValue(r.label, r.value)}</span></div>`).join("") + "</div>" : "";
+  $("#h-rows").innerHTML = sec("Spotify", h.spotify) + sec("The radio", h.pi) + sec("Audio", h.audio);
+  const f = await api("/api/freezes").catch(() => null);
+  freezes = (f && f.freezes) || [];
+  $("#h-freezes").innerHTML = `<h2 class="stitle">Caught freezes</h2><div class="group">` + (freezes.length
+    ? freezes.map((z,i) => `<button class="li" onclick="showFreeze(${i})"><span class="lamp b"></span><span class="grow"><span class="t">${esc(z.song)}</span><span class="s">${esc(z.artist)}</span></span><span class="s">${when(z.ts)}</span></button>`).join("")
+    : `<div class="li"><span class="s">None so far. If Spotify gets stuck on a song, the radio restarts it and saves what happened here.</span></div>`) + "</div>";
+}
+function showLog(what, text){
+  const el = $("#h-log"); el.hidden = false; el.textContent = text;
+  $("#h-logbar").hidden = false; $("#h-logwhat").textContent = what;
+  $("#h-logbar").scrollIntoView({behavior:"smooth"});
+}
+function showFreeze(i){ const z = freezes[i]; showLog(`Freeze: ${z.song} (${when(z.ts)})`, z.log || "No log was saved for this one."); }
+async function loadLogs(){ showLog("The recent log", "Loading…"); try{ const r = await api("/api/logs"); $("#h-log").textContent = r.log; }catch(e){ $("#h-log").textContent = e.message; } }
+async function copyText(text){
+  // the app's page is plain http, where the modern clipboard isn't allowed - fall back to the old way
+  try{ if(navigator.clipboard && window.isSecureContext){ await navigator.clipboard.writeText(text); return true; } }catch(e){}
+  const ta = document.createElement("textarea");
+  ta.value = text; ta.setAttribute("readonly", ""); ta.style.cssText = "position:fixed;top:0;left:0;opacity:0;width:1px;height:1px";
+  document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, text.length);
+  let ok = false; try{ ok = document.execCommand("copy"); }catch(e){}
+  ta.remove();
+  return ok;
+}
+async function copyLog(){
+  const text = ($("#h-logwhat").textContent ? $("#h-logwhat").textContent + "\n\n" : "") + $("#h-log").textContent;
+  toast(await copyText(text) ? "Copied. Paste it into a message to Claude." : "Couldn't copy. Press and hold the log to select it instead.");
+}
+
+// birthdays
+const MON = ["","Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+let bdays = [];
+function buildBdayForm(){
+  $("#bd-m").innerHTML = `<option value="">Month</option>` + MONTHS.map((m,i) => `<option value="${i + 1}">${m}</option>`).join("");
+  $("#bd-d").innerHTML = `<option value="">Day</option>` + Array.from({length:31}, (_, i) => `<option>${i + 1}</option>`).join("");
+}
+async function loadBdays(){ const r = await api("/api/birthdays").catch(e => (toast(e.message), null)); if(!r) return; bdays = r.birthdays; renderBdays(); }
+function renderBdays(){
+  bdays.sort((a,b) => a.month - b.month || a.day - b.day);
+  $("#bdays").innerHTML = bdays.length ? bdays.map((b,i) => `<div class="li"><span class="bd-date"><span class="m">${MON[b.month]}</span><span class="d">${b.day}</span></span>
+      <span class="grow t">${esc(b.name)}</span><button class="icon-btn" onclick="delBday(${i})" aria-label="Remove ${esc(b.name)}">${svg(I.x)}</button></div>`).join("")
+    : `<div class="li"><span class="s">No birthdays yet. Add one below.</span></div>`;
+}
+async function saveBdays(msg){ try{ const r = await api("/api/birthdays", {birthdays:bdays}); bdays = r.birthdays; renderBdays(); if(msg) toast(msg); }catch(e){ toast(e.message); loadBdays(); } }
+function addBday(){
+  const name = $("#bd-name").value.trim(), m = +$("#bd-m").value, d = +$("#bd-d").value;
+  if(!name) return toast("Add a name first.");
+  if(!m || !d) return toast("Pick the month and day.");
+  bdays.push({name, month:m, day:d}); $("#bd-name").value = ""; $("#bd-m").value = ""; $("#bd-d").value = "";
+  saveBdays(`${name} added.`);
+}
+async function delBday(i){ const n = bdays[i].name; if(await ask({title:`Remove ${n}?`, ok:"Remove", danger:true})){ bdays.splice(i, 1); saveBdays(`${n} removed.`); } }
+
+// bluetooth
+let bt = null;
+async function loadBt(){
+  bt = await api("/api/bluetooth").catch(e => ({ok:false, error:e.message}));
+  if(bt.ok === false){ $("#bt-vis").checked = false; $("#bt-conn").innerHTML = `<div class="li"><span class="s">${esc(bt.error)}</span></div>`; $("#bt-off").hidden = true; return; }
+  $("#bt-vis").checked = !!bt.visible;
+  $("#bt-conn").innerHTML = bt.connected.length ? bt.connected.map(d => `<div class="li"><span class="lamp g"></span><span class="grow t">${esc(d)}</span></div>`).join("")
+    : `<div class="li"><span class="s">Nothing connected. Pair your phone with Radio in its Bluetooth settings.</span></div>`;
+  $("#bt-off").hidden = !bt.connected.length;
+}
+async function btPost(action, msg){ try{ bt = await api("/api/bluetooth", {action}); toast(msg); loadBt(); }catch(e){ toast(e.message); loadBt(); } }
+function btToggle(){ const on = $("#bt-vis").checked; btPost(on ? "visible-on" : "visible-off", on ? "New phones can find the radio." : "The radio is hidden from new phones."); }
+
+// settings
+let st = null;
+function paint(el){ el.style.setProperty("--p", ((el.value - el.min) / (el.max - el.min) * 100) + "%"); }
+function setRange(sel, v){ const el = $(sel); el.value = v; paint(el); $(sel + "-n").textContent = v; }
+document.addEventListener("input", e => { if(e.target.matches("input[type=range].r")){ paint(e.target); const n = document.getElementById(e.target.id + "-n"); if(n) n.textContent = e.target.value; } });
+async function loadSettings(){
+  st = await api("/api/settings").catch(e => (toast(e.message), null)); if(!st) return;
+  loadAlerts();
+  setRange("#s-startvol", st.startup_volume);
+  const q = st.quiet_hours || {};
+  $("#q-on").checked = !!q.on; $("#q-fields").classList.toggle("dim", !q.on);
+  $("#q-start").value = q.start || "20:00"; $("#q-end").value = q.end || "07:00";
+  setRange("#q-max", q.max || 25);
+  setRange("#s-goal", st.goal_delay ?? 30);
+  $("#w-fx").checked = st.weather_fx !== false;
+  $("#w-place").textContent = st.weather_place ? `Weather for ${st.weather_place}. Set a ZIP code to change it.` : "Weather for the radio's home. Set a ZIP code to change it.";
+}
+async function saveWeatherFx(){
+  try{ st = await api("/api/settings", {weather_fx: $("#w-fx").checked}); toast($("#w-fx").checked ? "Weather on." : "Weather off."); }
+  catch(e){ toast(e.message); }
+}
+async function wxPreview(k){
+  try{ await api("/api/settings", {weather_preview: k}); toast(k ? "Showing " + k + " on the radio for a minute and a half." : "Back to the real weather."); }
+  catch(e){ toast(e.message); }
+}
+async function saveSettings(){
+  try{
+    st = await api("/api/settings", {startup_volume:+$("#s-startvol").value, goal_delay:+$("#s-goal").value,
+      quiet_hours:{on:$("#q-on").checked, start:$("#q-start").value, end:$("#q-end").value, max:+$("#q-max").value}});
+    toast("Saved.");
+  }catch(e){ toast(e.message); }
+}
+["#s-startvol","#s-goal","#q-max","#q-start","#q-end"].forEach(s => $(s).addEventListener("change", saveSettings));
+$("#q-on").addEventListener("change", () => { $("#q-fields").classList.toggle("dim", !$("#q-on").checked); saveSettings(); });
+async function saveZip(){
+  const z = $("#w-zip").value.trim(); if(!z) return toast("Type a ZIP code first.");
+  try{ st = await api("/api/settings", {zip:z}); $("#w-zip").value = ""; toast("Weather location set."); loadSettings(); }catch(e){ toast(e.message); }
+}
+
+// phone alerts
+async function loadAlerts(){
+  const a = await api("/api/alerts").catch(() => null); if(!a) return;
+  $("#a-topic").textContent = a.topic;
+  $("#a-sub").href = "ntfy://" + a.server.replace(/^https?:\/\//, "") + "/" + a.topic;
+  $("#a-on").checked = !!a.on;
+  const log = (a.log || []).slice(0, 4);
+  $(APP ? "#a-log-app" : "#a-log").innerHTML = log.length ? `<span class="s" style="margin:18px 0 4px;color:var(--ink2)">Recent alerts</span>` +
+    log.map(l => `<span class="s">${when(l.ts)}: ${esc(l.title)}${APP || l.sent ? "" : " (didn't send)"}</span>`).join("") : "";
+  if(APP) appAlertsCard();
+  let ready = !!a.on;
+  if(APP){ try{ ready = ready && !!APP.notificationsAllowed(); }catch(e){} }
+  else ready = ready && (a.log || []).some(l => l.sent);
+  alertsSetup(!ready);
+}
+function alertsSetup(open){
+  $("#a-more").hidden = open;
+  $(APP ? "#a-app" : "#a-ntfy").classList.toggle("folded", !open);
+}
+function appAlertsCard(){
+  let allowed = true; try{ allowed = !!APP.notificationsAllowed(); }catch(e){}
+  $("#a-perm").textContent = allowed ? "This app shows the alerts itself. You don't need ntfy."
+                                     : "Notifications are off for this app, so alerts can't show. Tap Allow notifications.";
+  $("#a-allow").hidden = allowed;
+  try{ $("#app-vol").checked = !!APP.volumeKeys(); }catch(e){}
+}
+function appAllow(){ try{ APP.askNotifications(); }catch(e){} setTimeout(appAlertsCard, 1500); }
+function appBattery(){ try{ APP.openBatterySettings(); }catch(e){} }
+function appVolKeys(){ const on = $("#app-vol").checked; try{ APP.setVolumeKeys(on); }catch(e){} toast(on ? "Volume buttons control the radio." : "Volume buttons control your phone."); }
+async function alertsToggle(){ const on = $("#a-on").checked; try{ await api("/api/alerts", {on}); toast(on ? "Phone alerts on." : "Phone alerts off."); }catch(e){ toast(e.message); loadAlerts(); } }
+async function alertsTest(){
+  try{
+    await api("/api/alerts", {test:true});
+    if(APP){ try{ APP.checkAlertsNow(); }catch(e){} }   // the app picks it up straight away, not at its next check
+    toast("Test alert sent. Check your phone."); loadAlerts();
+  }catch(e){ toast(e.message); }
+}
+
+// updates from GitHub (radio/autoupdate.py)
+let au = null, auTimer = null;
+const ago = t => { const m = Math.round((Date.now()/1000 - t) / 60); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m/60)} hr ago` : `${Math.round(m/1440)} days ago`; };
+function renderAuto(){
+  if(!au) return;
+  const v = au.version ? `Version ${au.version}` : "Version not set";
+  let title = v, sub, lamp = "g", btn = "Check now";
+  if(au.ready){ title = `Version ${au.ready} is ready`; sub = (au.notes ? au.notes + " " : "") + (au.auto ? "Installs tonight between 3 and 5 AM." : "Tap Install to put it on."); lamp = "w"; btn = "Install now"; }
+  else if(au.busy) sub = "Checking GitHub…";
+  else if(au.error) { sub = `Couldn't check: ${au.error}`; lamp = "b"; }
+  else if(au.waiting) { sub = "Waiting for the woodradio repo on GitHub to be set up."; lamp = ""; }
+  else if(au.checked) sub = `Up to date. Checked ${ago(au.checked)}.`;
+  else sub = "Checks GitHub a few times a day.";
+  if((au.rolled_back || []).length) sub += ` Version ${au.rolled_back.slice(-1)[0]} wouldn't start, so the radio went back and skips it.`;
+  $("#au-title").textContent = au.ready ? title : v; $("#au-sub").textContent = sub;
+  $("#au-lamp").className = "lamp " + lamp; $("#au-btn").textContent = btn; $("#au-btn").disabled = !!au.busy;
+  $("#au-btn").classList.toggle("primary", !!au.ready);
+  $("#au-on").checked = au.auto !== false;
+}
+async function loadAuto(){ au = await api("/api/autoupdate").catch(() => null); renderAuto(); }
+async function autoAct(){
+  if(au && au.ready){
+    if(!await ask({title:`Install version ${au.ready} now?`, text:"The radio restarts for a few seconds. If the new version won't start, it goes back by itself.", ok:"Install"})) return;
+    try{ await pinned("/api/autoupdate", {action:"install"}); $("#u-status").textContent = "Installing…"; expectRestart(180); watchUpdate(); }catch(e){ toast(e.message); }
+    return;
+  }
+  try{ au = await api("/api/autoupdate", {action:"check"}); renderAuto();
+    clearInterval(auTimer); let n = 0;
+    auTimer = setInterval(async () => { await loadAuto(); if(!au || !au.busy || ++n > 60){ clearInterval(auTimer); if(au && !au.ready && !au.error) toast("The radio is up to date."); } }, 2000);
+  }catch(e){ toast(e.message); }
+}
+async function autoToggle(){
+  const on = $("#au-on").checked;
+  try{ au = await api("/api/autoupdate", {action:"auto", on}); renderAuto(); toast(on ? "Updates install on their own overnight." : "Updates wait for you to tap Install."); }
+  catch(e){ toast(e.message); loadAuto(); }
+}
+
+// updates + system
+let upTimer = null;
+async function loadUpdate(){
+  loadAuto();
+  const u = await api("/api/update").catch(() => null); if(!u) return;
+  $("#u-ver").textContent = u.backup ? `The current version went in ${u.installed}.` : "There's no earlier version saved yet.";
+  $("#u-back").disabled = !u.backup;
+  if(u.state && u.state !== "idle") $("#u-status").textContent = u.msg;
+}
+$("#u-file").addEventListener("change", () => { const f = $("#u-file").files[0]; $("#u-pick-t").textContent = f ? f.name : "Choose the update file"; $("#u-go").disabled = !f; });
+async function upload(){
+  const f = $("#u-file").files[0]; if(!f) return toast("Choose the update file first.");
+  if(!/\.(tar\.)?gz$|\.tgz$/i.test(f.name) && !await ask({title:"Install this file?", text:`${f.name} doesn't look like a radio update.`, ok:"Install anyway"})) return;
+  const p = await getPin(); if(!p) return;
+  $("#u-status").textContent = "Sending it to the radio…";
+  try{
+    const r = await fetch("/api/update", {method:"POST", headers:{"X-Pin":p, "Content-Type":"application/octet-stream"}, body:f});
+    const j = await r.json().catch(() => ({}));
+    if(!r.ok){ if(r.status === 403){ store("pin", ""); throw new Error("Wrong PIN. Try again."); } throw new Error(j.error || "The upload didn't go through. Try again."); }
+    expectRestart(180); watchUpdate();
+  }catch(e){ $("#u-status").textContent = e.message; toast(e.message); }
+}
+function watchUpdate(){
+  clearInterval(upTimer); let restarting = false, gone = 0;
+  upTimer = setInterval(async () => {
+    try{
+      const u = await (await fetch("/api/update", {cache:"no-store"})).json();
+      if(restarting && u.state !== "restarting"){ clearInterval(upTimer); $("#u-status").textContent = "Updated and running."; toast("Update installed."); loadUpdate(); return; }
+      $("#u-status").textContent = u.msg; if(u.state === "restarting") restarting = true;
+      if(u.state === "failed") clearInterval(upTimer);
+    }catch(e){ restarting = true; gone++; $("#u-status").textContent = `Restarting the radio… ${gone * 2}s`; }
+  }, 2000);
+}
+async function rollback(){
+  if(!await ask({title:"Go back to the previous version?", text:"This undoes the last update. Your settings stay as they are.", ok:"Go back"})) return;
+  try{ await pinned("/api/rollback", {}); $("#u-status").textContent = "Going back…"; expectRestart(180); watchUpdate(); }catch(e){ toast(e.message); }
+}
+async function sys(action){
+  const S = {"restart-radio":["Restart the radio?","The screen and this app restart. The music keeps playing.","Restart"],
+             "restart-spotify":["Restart Spotify on the radio?","Use this if the radio won't show up in Spotify.","Restart"],
+             "reboot":["Reboot the radio?","The whole Pi restarts. It takes about a minute.","Reboot"],
+             "poweroff":["Power off the radio?","It's safe to unplug once the screen turns white.","Power off"]}[action];
+  if(!await ask({title:S[0], text:S[1], ok:S[2], danger:action === "poweroff"})) return;
+  try{ if(action === "restart-radio" || action === "restart-spotify") expectRestart(60); await pinned("/api/system", {action}); toast(action === "poweroff" ? "Powering off. Unplug once the screen turns white." : "Done."); }catch(e){ toast(e.message); }
+}
+
+// ---------- the app's back button and notification taps
+function appBack(){
+  const d = $("#sheet"); if(d.open){ d.close("cancel"); return true; }
+  const sl = $("#sleep-sheet"); if(sl.open){ sl.close(); return true; }
+  if(page === "more" && $("#more-home").hidden){ moreHome(); window.scrollTo(0, 0); return true; }
+  if(page !== "now"){ go("now"); return true; }
+  return false;                                          // nothing to go back to: the app closes
+}
+function appOpen(what){
+  if(NAV.some(n => n[0] === what)){ go(what); return; }
+  if(MORE.some(m => m[0] === what)){ go("more"); openMore(what); }
+}
+
+// ---------- layout: keep the Playing page exactly one screen tall
+function measure(){
+  const r = document.documentElement.style;
+  r.setProperty("--dock-h", $("#dock").offsetHeight + "px");
+  r.setProperty("--head-h", ($("#head").offsetHeight - (parseFloat(getComputedStyle($("#head")).paddingTop) || 0)) + "px");
+}
+
+// ---------- start
+$("#b-prev").innerHTML = FILL.prev; $("#b-next").innerHTML = FILL.next; $("#b-play").innerHTML = FILL.play;
+$("#b-vdown").innerHTML = svg(I.minus); $("#b-vup").innerHTML = svg(I.plus); $("#vspk").innerHTML = FILL.spk;
+$("#b-back").innerHTML = svg(I.back); $("#a-more-ic").innerHTML = svg(I.chev); $("#u-pick-ic").innerHTML = svg(I.file);
+buildNav(); buildMore(); buildFaders(); buildBdayForm();
+measure(); if(window.ResizeObserver) new ResizeObserver(measure).observe($("#dock")); window.addEventListener("resize", measure);
+const plate = $("#plate");
+plate.addEventListener("animationend", e => { if(e.animationName === "shine") plate.classList.remove("boot"); });
+go(store("page") || "now");
+loadNow().finally(() => { plate.classList.remove("pre"); if(!REDUCED) plate.classList.add("boot"); });
+setTimeout(() => plate.classList.remove("pre"), 1500);
+setInterval(loadNow, 2500);
+</script>
+</body>
+</html>

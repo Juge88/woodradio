@@ -1,0 +1,12 @@
+# Private to the radio - never commit these
+config.py
+settings/
+.cache*
+.spotify*
+*.token
+
+__pycache__/
+*.pyc
+*.bak
+/dist/
+*.tar.gz
