@@ -11,7 +11,7 @@ version doesn't start, the radio goes back to the previous one.
 - `tools/`: setup scripts that run on the radio
 - `fallback/`: the old single-file emergency version
 - `release/build.py`: builds an update; the steps are at the top of the file
-- Releases: every update file
+- `updates` branch: the current update file
 
 `config.py` (API keys, location, birthdays) and `settings/` live only on the
 radio and must never be committed.

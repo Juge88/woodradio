@@ -6,9 +6,9 @@
 Reads the number in VERSION, writes dist/woodradio-update-vNN.tar.gz and
 updates version.json to match. Then, in this order:
 
-  1. commit and push the code (without version.json)
-  2. make a GitHub release tagged vNN with the tar.gz attached
-  3. commit and push version.json
+  1. commit and push the code to main (without version.json)
+  2. put the tar.gz on the "updates" branch (replacing the old one) and push
+  3. commit and push version.json to main
 
 version.json goes last: it's what tells the radio an update exists, so the
 file has to be there first.
@@ -52,7 +52,7 @@ with tarfile.open(out, "w:gz") as tf:
         tf.add(os.path.join(ROOT, f), "woodradio/" + f, filter=owner)
 
 feed = {"version": version,
-        "url": f"https://github.com/Juge88/woodradio/releases/download/v{version}/{name}",
+        "url": f"https://raw.githubusercontent.com/Juge88/woodradio/updates/{name}",
         "md5": hashlib.md5(open(out, "rb").read()).hexdigest(),
         "size": os.path.getsize(out),
         "notes": sys.argv[1]}
