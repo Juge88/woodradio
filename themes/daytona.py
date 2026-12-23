@@ -21,7 +21,16 @@ UNDER the clock, date and gauge, so the cars run behind the numbers:
           takes the checkered flag
           the 2009 field streaking past, Stewart's 14 leading
 
+The fans cheer as the cars reach them, the flagman waves the green, and in
+between a fan or two stretches or waves, a blimp drifts over (day) and cameras
+flash in the stands (night).
+
 The pointer is a checkered flag.
+
+How the clips are stored (they're made by release/daytona_art/): each one is a
+pile of strips - a few screen rows by the full width - and, for every frame, the
+strips showing then. A strip is only unpacked, and the face laid over it, once -
+when it first shows - then kept, so a frame costs only what changed in it.
 
 How the clips get under the face: the face is drawn first as always (clock,
 date, gauge - with the idle scene behind it). For each clip frame we work out
@@ -31,6 +40,7 @@ stay solid, glows stay glows, and the cars show through everywhere else.
 """
 
 import json
+import math
 import os
 import random
 import threading
@@ -53,11 +63,14 @@ DAYTONA_MODE = "auto"          # "auto" (race weeks) | "on" | "off"
 # When the theme first shows up - at boot, on wake, or flipped to with the
 # knob - the first one starts within a few seconds instead (themes.kick_decor).
 EVERY = (25, 50)
-NIGHT_EVERY = (10, 20)         # at night the race (the 2004 field under the lights) comes round this often...
+NIGHT_EVERY = (14, 24)         # at night the race (the 2004 field under the lights) comes round this often...
 NIGHT_SPECIAL = 0.35           # ...and this share of the time it's one of the night specials instead
 SHOWCASE_GAP = (0.8, 1.6)      # previewing with the knob: every moment back to back, this far apart
 CHAIN_GAP = 0.5                # between Dale's pit road and his donuts (seconds)
-RAMP_FRAMES = 6                # how many frames a clip takes to fade in from / out to the idle scene
+FLASH_EVERY = (0.8, 2.6)       # camera flashes in the stands at night...
+FLASH_EVERY_BUSY = (0.35, 1.0) # ...and while something's happening
+BLIMP_SPEED = 2.0              # pixels a second (it moves on the same half-second beat as the fans)
+BLIMP_REST = 45                # seconds before it comes round again
 MASK_LO, MASK_HI = 28, 70      # how far a pixel must differ from the plain background to count as "the face"
 
 DAY_MOMENTS = [("field",), ("flyover",), ("donuts",)]
@@ -131,26 +144,86 @@ _data = {}
 
 def _clip_bytes(meta):
     """The whole clip file, read once when it first plays (one file per clip, a few MB) - no
-    seeking around the SD card in the middle of a moment. Only the clip playing now is kept."""
+    seeking around the SD card in the middle of a moment. Only the moment playing now and the
+    little idle loop are kept."""
     name = meta["file"]
     buf = _data.get(name)
     if buf is None:
         with open(os.path.join(ASSETS, name), "rb") as f:
             buf = f.read()
-        _data.clear()
+        for old in [k for k in _data if "idle" not in k or "idle" in name]:
+            del _data[old]
         _data[name] = buf
     return buf
 
 
-def _read_runs(meta, i):
-    """Clip frame i as [(y0, y1, rows as uint8 array)] - only the rows where something moves;
-    every other row of the screen is the idle scene, i.e. the face as it already is."""
-    buf = _clip_bytes(meta)
-    out = []
-    for y0, y1, off, size in meta["runs"][i]:
-        im = Image.open(BytesIO(buf[off:off + size]))
-        out.append((y0, y1, np.asarray(im.convert("RGB"))))
-    return out
+def _face_over(face, bg):
+    """What the face (clock, date, gauge, ON AIR...) puts on top of the plain background, as just
+    the pixels it touches, in row order. Solid ones (digits, scale, text): where they are and their
+    colour. Soft ones (edges, glows): where they are, and add/mul so that the result over any
+    picture is (add + mul * picture) >> 8."""
+    diff = (face.astype(np.int16) - bg).reshape(-1, 3)
+    mag = np.abs(diff).max(axis=1)
+    m = np.clip((mag.astype(np.int32) - MASK_LO) * 256 // (MASK_HI - MASK_LO), 0, 256)
+    flat = face.reshape(-1, 3)
+    hard = np.flatnonzero(m == 256)
+    soft = np.flatnonzero((mag > 4) & (m < 256))
+    mul = 256 - m[soft][:, None]
+    return hard, flat[hard], soft, m[soft][:, None] * flat[soft].astype(np.int32) + mul * diff[soft], mul
+
+
+class Player:
+    """Plays one clip's strips under the face, keeping every strip it has already done."""
+
+    def __init__(self):
+        self.key = None
+        self.last = -1             # the newest strip already in self.canvas
+        self.i = -1
+
+    def draw(self, frame, meta, i, night):
+        buf = _clip_bytes(meta)
+        Y0, Y1 = meta["y0"], meta["y1"]
+        face = np.asarray(frame.crop((0, Y0, WIDTH, Y1)))
+        key = (meta["file"], zlib.crc32(face[::4].tobytes()))
+        if key != self.key or i < self.i:                      # a new clip, the minute changed, or it's gone round again
+            if key != self.key:
+                self.over = _face_over(face, _plain_background(night)[Y0:Y1])
+                pal = meta.get("palette")
+                self.palette = None if pal is None else np.array(pal, np.uint8).reshape(256, 3)
+                self.key = key
+            self.canvas = face.copy()
+            self.image = None
+            self.last = -1
+        self.i = i
+        hard, colour, soft, add, mul = self.over
+        tiles, last = meta["tiles"], self.last
+        for k in meta["show"][i]:
+            if k <= last:
+                continue
+            r0, r1, off, size = tiles[k]
+            a, b = r0 - Y0, r1 - Y0
+            if off < 0:
+                self.canvas[a:b] = face[a:b]                   # back to the scene as it was
+            else:
+                if self.palette is not None:                   # flat-colour clips: a colour number per pixel, nothing to unpack
+                    rows = self.palette[np.frombuffer(buf, np.uint8, size, off).reshape(b - a, WIDTH)]
+                else:                                          # skies: small JPEGs
+                    rows = np.array(Image.open(BytesIO(buf[off:off + size])))
+                # the strip, with the face laid over it
+                flat, p0, p1 = rows.reshape(-1, 3), a * WIDTH, b * WIDTH
+                k0, k1 = np.searchsorted(soft, (p0, p1))
+                if k1 > k0:
+                    at = soft[k0:k1] - p0
+                    flat[at] = np.clip((add[k0:k1] + mul[k0:k1] * flat[at]) >> 8, 0, 255)
+                k0, k1 = np.searchsorted(hard, (p0, p1))
+                if k1 > k0:
+                    flat[hard[k0:k1] - p0] = colour[k0:k1]
+                self.canvas[a:b] = rows
+            self.last = max(self.last, k)
+            self.image = None
+        if self.image is None:
+            self.image = Image.fromarray(self.canvas)
+        frame.paste(self.image, (0, Y0))
 
 
 _bg_cache = {}
@@ -191,7 +264,7 @@ class Show:
         self.seq = []              # clips still to come in this moment
         self.cur = None
         self.last = None           # the last moment played, so it never repeats back to back
-        self._state = None         # cached (key, bg, face - bg, mask) for the clip frame being blended
+        self.player = Player()
         self._failed = False
         self._loading = None       # the thread fetching the next clip (see _next_clip)
         self._load_started = 0.0
@@ -206,7 +279,6 @@ class Show:
         self.t0 = None
         self.cur = None
         self.seq = []
-        self._state = None
         self._loading = None
         if self.showcase_until > now:
             self.next_at = now + random.uniform(*SHOWCASE_GAP)
@@ -280,47 +352,94 @@ class Show:
                 self._end(now)
             return
         try:
-            self._blend(frame, meta, i, night)
+            self.player.draw(frame, meta, i, night)
         except Exception as e2:
             print(f"Daytona clip error ({type(e2).__name__}: {e2}) - turning the moments off for now.")
             self._failed = True
             self._end(now)
 
-    def _blend(self, frame, meta, i, night):
-        runs = _read_runs(meta, i)
-        if not runs:
-            return                                             # nothing moving this frame: the face as is
-        Y0, Y1 = meta["y0"], meta["y1"]
-        full = np.asarray(frame if frame.mode == "RGB" else frame.convert("RGB"))
-        face = full[Y0:Y1]
-        key = (night, Y0, Y1, zlib.crc32(face.tobytes()))
-        if self._state is None or self._state[0] != key:
-            # what the face (clock, date, gauge, ON AIR...) put on top of the plain background
-            bg = _plain_background(night)[Y0:Y1]
-            diff = face.astype(np.int16) - bg
-            mag = np.abs(diff).max(axis=2).astype(np.int32)
-            mask = np.clip((mag - MASK_LO) * 256 // (MASK_HI - MASK_LO), 0, 256)
-            ys, xs = np.nonzero(mask)                          # only the pixels the face really covers (row order)
-            self._state = (key, bg, diff, ys, xs, mask[ys, xs][:, None], face[ys, xs].astype(np.int32))
-        _, bg, diff, ys, xs, m, face_px = self._state
-        n = meta["frames"]
-        w = int(256 * min(1.0, (i + 1) / RAMP_FRAMES, (n - i) / RAMP_FRAMES))   # ease in from / out to the idle scene
-        for r0, r1, rows in runs:
-            a, b = r0 - Y0, r1 - Y0
-            clip = rows.astype(np.int16)
-            if w < 256:
-                bgr = bg[a:b]
-                clip = bgr + (((clip - bgr).astype(np.int32) * w) >> 8).astype(np.int16)
-            clip += diff[a:b]                                  # the clip rows, with the face's glows laid on
-            np.clip(clip, 0, 255, out=clip)
-            out = clip.astype(np.uint8)
-            # solid face pieces (digits, scale, text) stay solid; soft edges blend
-            k0, k1 = np.searchsorted(ys, a), np.searchsorted(ys, b)
-            if k1 > k0:
-                ry, rx = ys[k0:k1] - a, xs[k0:k1]
-                mm = m[k0:k1]
-                out[ry, rx] = ((mm * face_px[k0:k1] + (256 - mm) * out[ry, rx].astype(np.int32)) >> 8).astype(np.uint8)
-            frame.paste(Image.fromarray(out, "RGB"), (0, r0))
+
+class Quiet:
+    """The little things going on between moments. All cheap: a few strips every
+    now and then, at the radio's slow idle pace."""
+
+    def __init__(self):
+        self.player = Player()
+        self.loop0 = None
+        self.rng = random.Random()
+        self.flash_at = 0.0
+        self.flash = None
+        self.blimp0 = time.time() - 110         # partway over already
+        self._blimp = None
+        self._under = None
+        self._star = None
+        self._failed = False
+
+    def draw(self, frame, night, now, busy):
+        if self._failed or frame.size != (WIDTH, HEIGHT) or not _clips():
+            return
+        try:
+            if not night:
+                self._draw_blimp(frame, now)
+            if busy:
+                self.loop0 = None
+            else:
+                self._fans(frame, night, now)
+            if night:
+                self._flashes(frame, now, busy)
+        except Exception as e:
+            print(f"Daytona idle error ({type(e).__name__}: {e}) - leaving it still.")
+            self._failed = True
+
+    def _fans(self, frame, night, now):
+        meta = _clips().get("idle_night" if night else "idle_day")
+        if meta is None:
+            return
+        if self.loop0 is None:
+            self.loop0 = int(now * 2) / 2
+        self.player.draw(frame, meta, int((now - self.loop0) * meta["fps"]) % meta["frames"], night)
+
+    def _draw_blimp(self, frame, now):
+        if self._blimp is None:
+            with Image.open(os.path.join(ASSETS, "blimp.png")) as im:
+                self._blimp = np.asarray(im.convert("RGBA")).astype(np.int32)
+        h, w = self._blimp.shape[:2]
+        trip = (WIDTH + w) / BLIMP_SPEED
+        e = (int(now * 2) / 2 - self.blimp0) % (trip + BLIMP_REST)
+        if e > trip:
+            return
+        x, y = int(e * BLIMP_SPEED) - w, 70 + int(round(1.4 * math.sin(e * 0.3)))
+        x0, x1 = max(0, x), min(WIDTH, x + w)
+        if x1 <= x0:
+            return
+        here = np.asarray(frame.crop((x0, y, x1, y + h)))
+        key = (x, y, zlib.crc32(here))
+        if self._under is None or self._under[0] != key:       # it passes behind the clock's digits
+            mag = np.abs(here.astype(np.int16) - _plain_background(False)[y:y + h, x0:x1]).max(axis=2).astype(np.int32)
+            free = 256 - np.clip((mag - MASK_LO) * 256 // (MASK_HI - MASK_LO), 0, 256)
+            spr = self._blimp[:, x0 - x:x1 - x]
+            a = (spr[..., 3] * free >> 8)[..., None]
+            out = (spr[..., :3] * a + here.astype(np.int32) * (255 - a)) // 255
+            self._under = (key, Image.fromarray(out.astype(np.uint8)))
+        frame.paste(self._under[1], (x0, y))
+
+    def _flashes(self, frame, now, busy):
+        if now >= self.flash_at:
+            self.flash = (self.rng.choice(_clips()["fans"]), now + 0.12)
+            self.flash_at = now + self.rng.uniform(*(FLASH_EVERY_BUSY if busy else FLASH_EVERY))
+        if self.flash is None:
+            return
+        (x, y), until = self.flash
+        if self._star is None:
+            yy, xx = np.mgrid[-6:7, -6:7].astype(np.float32)
+            r = np.hypot(xx, yy)
+            v = np.exp(-(r / 1.3) ** 2) + 0.35 * np.exp(-(r / 3.2) ** 2) + 0.6 * np.exp(-np.minimum(abs(xx), abs(yy)) * 2.2) * np.clip(1 - r / 6, 0, 1)
+            star = np.full((13, 13, 4), 255, np.uint8)
+            star[..., 3] = np.clip(v, 0, 1) * 245
+            self._star = Image.fromarray(star, "RGBA")
+        frame.paste(self._star, (x - 6, y - 6), self._star)
+        if now >= until:
+            self.flash = None
 
 
 class Decor:
@@ -330,6 +449,7 @@ class Decor:
     def __init__(self):
         self.gust = Gust([("check", None), ("check", None), ("confetti", (250, 250, 246)), ("confetti", (24, 24, 26))])      # blows across the screen - and the one thing over album art
         self.show = Show()
+        self.quiet = Quiet()
 
     def busy(self):
         return self.show.active()
@@ -350,6 +470,7 @@ class Decor:
     def draw(self, frame, night_mode, t, dt):
         now = time.time()
         self.show.draw(frame, bool(night_mode), now)
+        self.quiet.draw(frame, bool(night_mode), now, self.show.active())
         self.gust.maybe_start(now)
         self.gust.draw(frame, night_mode, now)
 
