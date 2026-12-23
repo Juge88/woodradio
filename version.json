@@ -1,7 +1,7 @@
 {
-  "version": 78,
-  "url": "https://raw.githubusercontent.com/Juge88/woodradio/updates/woodradio-update-v78.tar.gz",
-  "md5": "680e45e0011ffecf6b12ce97f490d72e",
-  "size": 34741840,
-  "notes": "Fixes the broken clock numbers, and the clock sitting a minute behind."
+  "version": 79,
+  "url": "https://raw.githubusercontent.com/Juge88/woodradio/updates/woodradio-update-v79.tar.gz",
+  "md5": "db52d92ac20941dec6e921a34b41afcf",
+  "size": 31452210,
+  "notes": "New Daytona theme: a livelier crowd, a real 2009 crash, and Dale leaves a 3 in the grass."
 }
