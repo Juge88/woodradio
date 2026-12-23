@@ -470,7 +470,7 @@ def car_8_bod(night=False):
 
 
 def car_3_98(night=False):
-    """Dale Sr., 1998 - black Goodwrench car, white 3 with red outline, red left-front wheel."""
+    """Dale Sr., 1998 - black Goodwrench car, white 3 with red outline, black wheels."""
     P = Paint(GEN4, BLACK, night)
     P.aero.paste((12, 12, 14, 255), (0, 0, 200, 61))
     P.banner = (210, 30, 36)
@@ -487,8 +487,7 @@ def car_3_98(night=False):
     P.tline(pts, (206, 30, 36), 0.028)
     P.side_number("3", 0.468, 0.108, 0.120, WHITE, [(0.075, (206, 30, 36))], F_POP, skew=0.10)
     P.roof_number("3", 0.430, P.W / 2, 0.170, WHITE, [(0.075, (206, 30, 36))], F_POP)
-    # rims: rear-right, front-right, rear-left, front-left (driver's front is red)
-    P.rims = [(24, 24, 26), (24, 24, 26), (24, 24, 26), (214, 30, 36)]
+    P.rims = [(24, 24, 26)] * 4
     return P
 
 
