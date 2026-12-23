@@ -256,6 +256,7 @@ def main_loop():
     _cached_minute_str = None
     _cached_forecast_showing = None
     _cached_face_key = None
+    _cached_mid_roll = False      # the kept face was drawn partway through a minute roll
     NEEDLE_DIRTY_THRESHOLD = 0.05
     BULB_DIRTY_THRESHOLD = 0.01
     LAMP_DIRTY_THRESHOLD = 0.01
@@ -524,6 +525,7 @@ def main_loop():
                     or transitioning
                     or reappearing
                     or digit_roll_active
+                    or _cached_mid_roll      # the roll just ended: draw the settled minute
                     or _minute_str != _cached_minute_str
                     or connected != _cached_connected
                     or _forecast_showing != _cached_forecast_showing
@@ -553,6 +555,7 @@ def main_loop():
                     _cached_minute_str = _minute_str
                     _cached_forecast_showing = _forecast_showing
                     _cached_face_key = _face_key
+                    _cached_mid_roll = digit_roll_active
                 else:
                     frame = _cached_clock_frame
 

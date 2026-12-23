@@ -360,19 +360,19 @@ def draw_rolling_digit(canvas, x, y, old_text, new_text, font, color, progress, 
     old_offset = -eased * digit_h_est
     new_offset = (1 - eased) * digit_h_est
 
-    layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-    ldraw = ImageDraw.Draw(layer)
-
     fade_out_alpha = max(0, int(255 * (1 - progress * 1.8)))
     fade_in_alpha = max(0, min(255, int(255 * (progress * 1.6))))
 
-    if fade_out_alpha > 0:
-        ldraw.text((x, y + old_offset), old_text, font=font, fill=color + (fade_out_alpha,))
-    ldraw.text((x, y + new_offset), new_text, font=font, fill=color + (fade_in_alpha,))
-
-    canvas.paste(layer, (0, 0), layer)
-
-    canvas.paste(layer, (0, 0), layer)
+    # Each number is blended onto the picture on its own. Drawn together on
+    # one see-through layer, the incoming digits REPLACED the outgoing ones
+    # wherever they overlapped - a nearly invisible "03" cut its shape out of
+    # the bottom of the "02".
+    for text, offset, alpha in ((old_text, old_offset, fade_out_alpha),
+                                (new_text, new_offset, fade_in_alpha)):
+        if alpha > 0:
+            layer = Image.new("RGBA", canvas.size, color + (0,))
+            ImageDraw.Draw(layer).text((x, y + offset), text, font=font, fill=color + (alpha,))
+            canvas.paste(layer, (0, 0), layer)
 
 
 # ======================================================================
