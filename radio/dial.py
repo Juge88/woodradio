@@ -77,7 +77,7 @@ CARD_RED = 248                 # how red the card is at its brightest (see _for_
 # gets through. The rest of the radio is warmed by the screen's red being turned
 # up (display.PANEL_RED_GAIN), but a card this light has no red left to turn up,
 # so by day the warmth has to come from holding back some green and blue instead.
-DAY_LIGHT = (1.0, 0.78, 0.60)
+DAY_LIGHT = (1.0, 0.82, 0.67)
 
 DIGITS = "0123456789:"
 DAY_CELL, DAY_HOME = (120, 150), (20, 10)               # a digit's tile, and where its drawing origin sits in it
