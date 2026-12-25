@@ -67,6 +67,22 @@ def load(name):
         return _copy(data)
 
 
+_views = {}      # name -> (when, value): see view()
+
+
+def view(name):
+    """load() for things that ask on every frame: the same value without a
+    fresh copy (don't change it), and the file is only looked at once a second.
+    A change made in the app shows at once - save() clears this."""
+    now = time.monotonic()
+    hit = _views.get(name)
+    if hit and 0 <= now - hit[0] < 1.0:
+        return hit[1]
+    v = load(name)
+    _views[name] = (now, v)
+    return v
+
+
 def save(name, data):
     with _lock:
         os.makedirs(DIR, exist_ok=True)
@@ -76,6 +92,7 @@ def save(name, data):
             json.dump(data, f, indent=1)
         os.replace(tmp, p)
         _cache.pop(name, None)
+        _views.pop(name, None)
 
 
 def get(key, default=None):

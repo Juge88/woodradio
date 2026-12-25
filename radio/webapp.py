@@ -7,13 +7,14 @@ Bluetooth, logs, installing updates' system parts) goes through ONE fixed
 helper, /usr/local/bin/woodradio-admin, installed by tools/app_setup.sh and
 allowed by sudo for exactly that one program.
 
-Updates, restarts and power need the PIN (settings: "pin"); everything else
-is open to anyone on the home Wi-Fi."""
+Updates, restarts, power, backups and the Spotify sign-in need the PIN
+(settings: "pin"); everything else is open to anyone on the home Wi-Fi."""
 
 import datetime
 import json
 import os
 import re
+import secrets
 import subprocess
 import tarfile
 import threading
@@ -48,6 +49,7 @@ MAX_UPLOAD = 300 * 1024 * 1024
 # ---------------------------------------------------------------------------
 PRESETS = [
     ("fuller", "The Good One", "Warm and clean with real depth. The everyday sound."),
+    ("deep", "Deep", "The Good One with real low bass at everyday volume. It eases off by itself as you turn it up."),
     ("natural", "Natural", "The same tuning with a little less bass."),
     ("vocals", "Vocals", "Voices and guitars a touch more forward."),
     ("softer", "Softer Top", "Relaxed highs for long listening."),
@@ -95,7 +97,8 @@ def _now_playing():
     pb = network._believable_playback(snap, now)
     out = {"playing": False, "volume": int(state._current_volume), "asleep": bool(state.sleeping),
            "quiet_cap": settings.quiet_max_volume(), "sleep_timer": _sleep["until"] or None,
-           "page": _page_version()}
+           "page": _page_version(), "signin": spotify.sign_in_state(now),
+           "backup": settings.view("settings").get("last_backup")}
     if pb and pb.get("item"):
         item = pb["item"]
         dur = float(item.get("duration_ms") or 0)
@@ -530,7 +533,8 @@ def _install_update():
         members = _check_tarball(UPLOAD)
         _update.update(state="backup", msg="Saving a copy of the current version...")
         subprocess.run(["tar", "czf", BACKUP, "-C", HOME, "--exclude=__pycache__",
-                        "--exclude=woodradio/settings", os.path.basename(BASE)], check=True, timeout=600)
+                        "--exclude=woodradio/settings", "--exclude=woodradio/.cache*", os.path.basename(BASE)],
+                       check=True, timeout=600)
         has_post = any(m.name == "woodradio/tools/post_update.sh" for m in members)
         _update.update(state="installing", msg="Installing...")
         _extract(UPLOAD, members)
@@ -550,9 +554,12 @@ def _extract(path, members):
     with tarfile.open(path, "r:gz") as tf:
         for m in members:
             rel = m.name.split("/", 1)[1] if "/" in m.name else ""
-            if not rel or rel == "config.py" or rel.startswith("settings/") or not (m.isfile() or m.isdir()):
+            if not rel or rel == "config.py" or rel.startswith(("settings/", ".cache")) or not (m.isfile() or m.isdir()):
                 continue
             m.name = rel
+            dest = os.path.join(BASE, rel)
+            if m.isfile() and os.path.lexists(dest) and not os.path.isdir(dest):
+                os.remove(dest)                 # a fresh file, not written over one that's in use (radio/native)
             try:
                 tf.extract(m, BASE, filter="data")
             except TypeError:                   # older Python without the filter option
@@ -595,6 +602,61 @@ def _version_info():
 
 
 # ---------------------------------------------------------------------------
+# Spotify sign-in (radio/spotify.py says why it's needed every six months)
+# ---------------------------------------------------------------------------
+def _signin_view():
+    return dict(spotify.sign_in_state(), link=spotify.sign_in_link(), lands_on=spotify.SPOTIFY_REDIRECT_URI)
+
+
+# ---------------------------------------------------------------------------
+# Backup: one file with everything the radio would need on a new memory card.
+# tools/backup.sh gathers it (as root), tools/restore.sh inside it puts it back.
+# It's built in memory, waits there while the phone saves it, then goes away.
+# ---------------------------------------------------------------------------
+BACKUP_OUT = "/dev/shm/woodradio-backup.tar.gz"      # tools/woodradio-admin.sh writes it here
+BACKUP_WAITS = 20 * 60
+_bk = {"token": None, "name": "", "size": 0, "saved": False, "sent": 0, "sending": 0}
+_bk_lock = threading.Lock()
+
+
+def _backup_view():
+    return {"last": settings.get("last_backup"), "size": _bk["size"],
+            "saved": _bk["saved"], "sending": _bk["sending"] > 0, "sent": _bk["sent"]}
+
+
+def _backup_make(ip):
+    if not _bk_lock.acquire(blocking=False):
+        raise ValueError("It's already putting one together. Give it a few seconds.")
+    try:
+        _bk.update(token=None, saved=False, sent=0)
+        ok, out = _admin("backup", timeout=300)
+        if not ok:
+            print(f"Backup didn't work: {out[-400:]}")
+            raise ValueError("The radio couldn't put the backup together. Send Claude the log from the Health page.")
+        token = secrets.token_urlsafe(12)                     # (backup.sh has already read it back and checked it's all there)
+        name = f"radio-backup-{datetime.date.today():%Y-%m-%d}.tar.gz"
+        _bk.update(token=token, name=name, size=os.path.getsize(BACKUP_OUT))
+        t = threading.Timer(BACKUP_WAITS, _backup_drop, args=(token,))
+        t.daemon = True
+        t.start()
+        return {"ok": True, "path": f"/backup/{token}/{name}", "name": name, "size": _bk["size"], "ip": ip}
+    except OSError as e:
+        print(f"Backup went missing: {e}")
+        raise ValueError("The backup didn't come out right. Try once more.")
+    finally:
+        _bk_lock.release()
+
+
+def _backup_drop(token):
+    if _bk["token"] == token:
+        _bk["token"] = None
+        try:
+            os.remove(BACKUP_OUT)
+        except OSError:
+            pass
+
+
+# ---------------------------------------------------------------------------
 # HTTP
 # ---------------------------------------------------------------------------
 class Handler(BaseHTTPRequestHandler):
@@ -621,8 +683,43 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("too big")
         return json.loads(self.rfile.read(n) or b"{}")
 
+    def _send_backup(self, path):
+        """The waiting backup, to whoever has its one-off address (it's handed out for the PIN)."""
+        parts = path.split("/")
+        if len(parts) != 4 or not _bk["token"] or not secrets.compare_digest(parts[2].encode(), _bk["token"].encode()):
+            return self._send(404, b"This backup link has run out. Make a new one in the Radio app: More, Backup.",
+                              "text/plain; charset=utf-8")
+        with open(BACKUP_OUT, "rb") as f:
+            size = os.fstat(f.fileno()).st_size
+            self.send_response(200)
+            self.send_header("Content-Type", "application/gzip")
+            self.send_header("Content-Length", str(size))
+            self.send_header("Content-Disposition", f'attachment; filename="{_bk["name"]}"')
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            sent = _bk["sent"] = 0
+            _bk["sending"] += 1
+            try:
+                while True:
+                    chunk = f.read(1 << 17)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    sent += len(chunk)
+                    _bk["sent"] = sent
+            finally:
+                _bk["sending"] -= 1
+        _bk["saved"] = True
+        settings.put(last_backup=time.time())
+
     def do_GET(self):
         u = urlparse(self.path)
+        if u.path.startswith("/backup/"):
+            try:
+                return self._send_backup(u.path)
+            except OSError:                      # the phone hung up partway, or it was tidied away
+                self.close_connection = True
+                return
         try:
             if u.path in ("/", "/index.html"):
                 with open(os.path.join(HERE, "webapp.html"), "rb") as f:
@@ -646,7 +743,8 @@ class Handler(BaseHTTPRequestHandler):
             routes = {"/api/now": _now_playing, "/api/eq": _eq_state, "/api/mixes": _mixes,
                       "/api/themes": _themes, "/api/birthdays": _birthdays, "/api/settings": _settings_view,
                       "/api/health": _health, "/api/logs": _logs, "/api/freezes": _freezes, "/api/alerts": _alerts_view, "/api/bluetooth": _bluetooth,
-                      "/api/update": lambda: dict(_update, **_version_info()), "/api/autoupdate": _autoupdate_info}
+                      "/api/update": lambda: dict(_update, **_version_info()), "/api/autoupdate": _autoupdate_info,
+                      "/api/spotify": _signin_view, "/api/backup": _backup_view}
             if u.path in routes:
                 return self._send(200, routes[u.path]())
             self._send(404, {"error": "not found"})
@@ -719,9 +817,14 @@ class Handler(BaseHTTPRequestHandler):
                         return self._send(403, {"ok": False, "error": "Wrong PIN"})
                     return self._send(200, autoupdate.install_now())
                 raise ValueError("unknown action")
-            if u.path in ("/api/system", "/api/rollback"):
+            if u.path in ("/api/system", "/api/rollback", "/api/spotify", "/api/backup"):
                 if not self._pin_ok():
                     return self._send(403, {"ok": False, "error": "Wrong PIN"})
+                if u.path == "/api/spotify":
+                    done = spotify.finish_sign_in(body.get("address"))
+                    return self._send(200, dict(_signin_view(), ok=True, **done))
+                if u.path == "/api/backup":
+                    return self._send(200, _backup_make(self.connection.getsockname()[0]))
                 if u.path == "/api/rollback":
                     return self._send(200, _rollback())
                 act = body.get("action")
@@ -905,9 +1008,16 @@ def _alert_watch():
                        "and charger - a weak supply causes crackles and freezes.", priority=4, tags="zap",
                        every=6 * 3600)
             note = spotify.signed_out_note()
-            if note:
+            if note == spotify.SIGN_IN_NOTE:
+                if 8 <= datetime.datetime.now().hour < 21:          # nothing that can't wait for the morning
+                    notify("signed-out", "Radio: " + note, "In the Radio app: More, Spotify sign-in. It takes a minute.",
+                           tags="musical_note", every=24 * 3600)
+            elif note:
                 notify("spotify", "Radio: " + note, "Open the app's Health page for details.",
                        tags="musical_note", every=6 * 3600)
+            nudge = spotify.sign_in_reminder()
+            if nudge and notify("signin", *nudge, tags="musical_note", every=1800):
+                settings.put(spotify_reminded=time.time())
         except Exception:
             traceback.print_exc()
 
@@ -979,6 +1089,10 @@ def start():
     if _started:
         return
     _started = True
+    try:
+        os.remove(BACKUP_OUT)               # one that was waiting for the phone when the program stopped
+    except OSError:
+        pass
 
     def serve():
         for attempt in range(30):

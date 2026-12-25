@@ -20,9 +20,11 @@ themes/base.py so the knob can preview it.
 """
 import datetime
 import random
+import time
 
 from themes import (birthday, christmas, daytona, easter, fathersday, flyers, halloween, indy, july4, mothersday,
                     newyear, stpats, thanksgiving, valentines)
+from themes import base
 
 # Draw order, first to last - a later theme draws over an earlier one if two
 # are ever showing at once (a birthday in December, say).
@@ -111,9 +113,33 @@ def pointer_theme():
     return None
 
 
+_memo = {}
+
+
+def _once_a_second(name, work):
+    """Themes change with the date, a game or the knob - nothing that needs
+    working out again for every frame."""
+    key = (int(time.time() * 2), base._theme_override, base._night_override)
+    hit = _memo.get(name)
+    if hit is not None and hit[0] == key:
+        return hit[1]
+    v = work()
+    _memo[name] = (key, v)
+    return v
+
+
+def showing():
+    """The names of every theme that's active right now."""
+    return _once_a_second("showing", lambda: tuple(t.NAME for t in ALL if t.active()))
+
+
 def look_theme():
     """The theme whose colours/scene the face should wear right now, or None
     for the stock face. Only themes that define a LOOK count."""
+    return _once_a_second("look", _look_theme)
+
+
+def _look_theme():
     for theme in _order():
         if getattr(theme, "LOOK", None) and theme.active():
             return theme
@@ -190,6 +216,15 @@ def draw_gust(decor, frame, night_mode, now):
         return
     gust.maybe_start(now)
     gust.draw(frame, night_mode, now)
+
+
+def gust_due(decor, now):
+    """Starts the theme's gust if it's time; True while there's one to draw."""
+    gust = getattr(decor, "gust", None)
+    if gust is None:
+        return False
+    gust.maybe_start(now)
+    return gust.active()
 
 
 def gust_busy(decor):

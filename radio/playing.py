@@ -312,16 +312,44 @@ def _album_base_frame(fonts_dict, track, breathe_q):
     return canvas
 
 
+_playing_key = None
+_playing_frame = None         # the finished playing screen, kept until something on it changes
+_bar_ends = {}                # (time label shapes) -> where the progress bar starts and ends
+BAR_EDGE, BAR_GAP = 16, 12
+
+
+def _bar_span(draw, time_font, elapsed_str, remaining_str):
+    """Measure all-zeros strings of the same shape so the bar's ends don't
+    twitch as the digits tick over. Same shapes, same answer - so measured once."""
+    shape = tuple("".join("0" if ch.isdigit() else ch for ch in s) for s in (elapsed_str, remaining_str))
+    if shape not in _bar_ends:
+        el, rem = (draw.textbbox((0, 0), s, font=time_font) for s in shape)
+        _bar_ends[shape] = (BAR_EDGE + (el[2] - el[0]) + BAR_GAP, WIDTH - BAR_EDGE - (rem[2] - rem[0]) - BAR_GAP)
+    return _bar_ends[shape]
+
+
 def draw_album_art(fonts_dict, track, progress_ms, duration_ms, blink_on, t):
+    """The playing screen. Returns the same picture object until something on
+    it changes (the colon, the seconds, a pixel of the bar, the art) - don't
+    draw on it, copy it first."""
+    global _playing_key, _playing_frame
     breathe = 1.0 + 0.012 * math.sin(t * 0.23 + 2.1)
     breathe_q = round(breathe / ALBUM_BREATHE_STEP) * ALBUM_BREATHE_STEP
-
-    canvas = _album_base_frame(fonts_dict, track, breathe_q).copy()
-    draw = ImageDraw.Draw(canvas)
 
     now = datetime.datetime.now()
     hour_str = now.strftime("%I").lstrip("0") or "12"
     minute_str = now.strftime("%M")
+    elapsed_str = ms_to_mmss(progress_ms)
+    remaining_str = ms_to_mmss(max(0, duration_ms - progress_ms))
+    base = _album_base_frame(fonts_dict, track, breathe_q)
+    bar_left, bar_right = _bar_span(ImageDraw.Draw(base), fonts_dict["time_label"], elapsed_str, remaining_str)
+    fill_x = bar_left + int((bar_right - bar_left) * min(progress_ms / duration_ms, 1.0)) if duration_ms > 0 else None
+    key = (_album_base_key, hour_str, minute_str, bool(blink_on), elapsed_str, remaining_str, fill_x)
+    if key == _playing_key and _playing_frame is not None:
+        return _playing_frame
+
+    canvas = base.copy()
+    draw = ImageDraw.Draw(canvas)
     colon = ":"
     bbox_h = draw.textbbox((0, 0), hour_str, font=fonts_dict["clock_playing"])
     bbox_c = draw.textbbox((0, 0), colon, font=fonts_dict["clock_playing"])
@@ -341,29 +369,10 @@ def draw_album_art(fonts_dict, track, progress_ms, duration_ms, blink_on, t):
     # Progress bar with elapsed/remaining beside it (not over it), vertically
     # centred on the bar line like a real transport readout.
     time_font = fonts_dict["time_label"]
-    elapsed_str = ms_to_mmss(progress_ms)
-    remaining_str = ms_to_mmss(max(0, duration_ms - progress_ms))
-
-    def reserved_w(s):
-        # Measure an all-zeros string of the same shape so the bar endpoints
-        # don't twitch as the digits tick over.
-        ref = "".join("0" if ch.isdigit() else ch for ch in s)
-        b = draw.textbbox((0, 0), ref, font=time_font)
-        return b[2] - b[0]
-
-    el_w = reserved_w(elapsed_str)
-    rem_w = reserved_w(remaining_str)
-
-    edge = 16
-    gap = 12
+    edge = BAR_EDGE
     bar_y = HEIGHT - 20
-    bar_left = edge + el_w + gap
-    bar_right = WIDTH - edge - rem_w - gap
-
     draw.line([(bar_left, bar_y), (bar_right, bar_y)], fill=(90, 70, 50), width=2)
-    if duration_ms > 0:
-        pct = min(progress_ms / duration_ms, 1.0)
-        fill_x = bar_left + int((bar_right - bar_left) * pct)
+    if fill_x is not None:
         draw.line([(bar_left, bar_y), (fill_x, bar_y)], fill=CREAM, width=2)
 
     b_el = draw.textbbox((0, 0), elapsed_str, font=time_font)
@@ -375,4 +384,5 @@ def draw_album_art(fonts_dict, track, progress_ms, duration_ms, blink_on, t):
     draw_text_with_shadow(draw, (WIDTH - edge - (b_rem[2] - b_rem[0]), rem_y),
                            remaining_str, time_font, CREAM_DIM)
 
+    _playing_key, _playing_frame = key, canvas
     return canvas

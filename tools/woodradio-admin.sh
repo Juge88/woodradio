@@ -10,7 +10,7 @@ case "$1" in
     eq)
         mode=$2
         case "$mode" in
-            fuller|natural|softer|vocals|latenight|bass) EQ_QUICK=1 bash "$RADIO/tools/eq.sh" "$mode" ;;
+            fuller|deep|natural|softer|vocals|latenight|bass) EQ_QUICK=1 bash "$RADIO/tools/eq.sh" "$mode" ;;
             custom)
                 for v in "$3" "$4" "$5" "$6"; do num "$v" || { echo "bad value"; exit 2; }; done
                 EQ_QUICK=1 bash "$RADIO/tools/eq.sh" custom "$3" "$4" "$5" "$6" ;;
@@ -26,6 +26,7 @@ case "$1" in
         # the sound setup, so a copied log shows how the audio is configured (no names or passwords)
         echo; echo "=== sound setup ==="
         grep -m1 "^# radio-eq:" /etc/asound.conf 2>/dev/null || echo "EQ off"
+        echo "pop fix: $(systemctl is-active silence-keepalive.service 2>/dev/null)"
         grep -E '^[[:space:]]*LIBRESPOT_(BITRATE|FORMAT|DEVICE|VOLUME_CTRL|VOLUME_RANGE|INITIAL_VOLUME|ENABLE_VOLUME_NORMALISATION|NORMALISATION_[A-Z_]+|MIXER|BACKEND|DITHER)=' /etc/raspotify/conf 2>/dev/null | cut -c1-120
         vcgencmd get_throttled 2>/dev/null ;;
     logs-freeze)
@@ -41,6 +42,7 @@ case "$1" in
         systemctl disable woodradio-bt-ready.service >/dev/null 2>&1
         bluetoothctl discoverable off >/dev/null; bluetoothctl pairable off ;;
     bt-disconnect)   bluetoothctl disconnect ;;
+    backup)          RADIO_USER=$RADIO_USER bash "$RADIO/tools/backup.sh" /dev/shm/woodradio-backup.tar.gz ;;
     post-update)
         # an update can carry system changes (sound, services...) in tools/post_update.sh
         if [ -f "$RADIO/tools/post_update.sh" ]; then

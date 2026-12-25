@@ -12,6 +12,7 @@ import radio.display as _display
 from radio.face import (_logo_resize_cache, draw_compass_gauge_layer, draw_logo, face_palette,
     get_logo_mask, render_frame)
 import themes
+from radio import dial
 from radio.gfx import (ease_out_back, fonts, LOGO_BIG_WIDTH, LOGO_HOME_CY, LOGO_HOME_WIDTH,
     NeedlePhysics, smoothstep)
 
@@ -123,6 +124,8 @@ def _needle_frame(base_final, needle_value, night_mode):
     sweep at well under 10fps. Doing just the band keeps it in the ~30ms
     range, and since only the needle's rows change, show_frame's dirty-row
     diffing makes the write almost free."""
+    if dial.ready():
+        return dial.draw_gauge(base_final.copy(), needle_value, night_mode)
     pal = face_palette()
     gauge_layer, gauge_dy = draw_compass_gauge_layer(
         SW / 2, SH / 2 + 100 * SCALE, 900 * SCALE, needle_value,
@@ -224,8 +227,8 @@ LAMP_SOFT_PX = 64                 # height of the soft edge between dark and lit
 # Which boot to use:
 #   "ignition" - the logo lights like a neon sign (a spark runs along the
 #                lettering, each letter catching with a flicker), the face
-#                snaps on, and the gauge does a startup sweep like a car's
-#                dash when you turn the key. Shutdown: ON AIR flickers off,
+#                snaps on, and the needle finds its way to the reading, ON AIR
+#                lighting as it gets there. Shutdown: ON AIR flickers off,
 #                the face snaps off, the logo sputters out letter by letter.
 #                Everything big happens in the logo, gauge and ON AIR - the
 #                parts of the screen this panel can redraw quickly.
@@ -401,8 +404,15 @@ NEON_SEGMENTS = 9               # the lettering catches in this many pieces
 CATCH = ((0.00, 1.0), (0.04, 0.22), (0.08, 1.0), (0.13, 0.35), (0.17, 1.0))   # a piece catching: (seconds in, level)
 SPUTTER = ((0.00, 0.30), (0.05, 1.0), (0.09, 0.18), (0.14, 0.75), (0.19, IGNITE_TUBE))  # a piece going out
 POWER_FLASH_SECONDS = 0.35      # the warm burst round the logo as the face snaps on
-SWEEP_UP = 30.0                 # degrees past the reading the startup sweep reaches
-SWEEP_UP_SECONDS = 0.55
+# The needle finding the reading when the radio starts or wakes. It used to run
+# 30 degrees past and back like a car's dash at the turn of a key, over a hundred
+# degrees a second; this is the pace it moves at when the temperature changes.
+FIND_FROM = 8.0                 # degrees short of the reading it starts
+FIND_EASE_SECONDS = 1.0         # easing away from there and up to it...
+FIND_STIFFNESS = 0.75           # ...then settling like a real meter: a hair past,
+FIND_DAMPING = 0.82             #    and back
+FIND_NEAR = 0.8                 # this close to the reading, ON AIR starts to catch
+FIND_LONGEST = 4.5              # seconds, whatever happens
 ON_AIR_FLICKER = ((0.0, True), (0.06, False), (0.11, True), (0.19, False), (0.25, True))
 OFF_AIR_FLICKER = ((0.0, False), (0.07, True), (0.12, False), (0.2, True), (0.27, False))
 SPUTTER_GAP = 0.09              # between one piece going out and the next (right to left)
@@ -553,36 +563,28 @@ def _sputter_logo(top, width, color):
     show_frame(black)
 
 
-def _gauge_sweep(base_off, base_on, start_value, target, night_mode, decor):
-    """The startup sweep: the gauge runs up past the reading and back, then
-    settles with its thunk; ON AIR catches at the top of the sweep."""
-    peak = target + SWEEP_UP
-    phys = None
+def _find_reading(base_off, base_on, start_value, target, night_mode, decor):
+    """The needle finds its way to the reading: it eases off its rest, glides
+    up, drifts a hair past and settles - and ON AIR catches as it arrives.
+    Timed by the clock, so it takes as long on a busy face as on a quiet one."""
+    phys = NeedlePhysics(start_value)
     t0 = last = time.time()
     on_air_at = None
     value = start_value
     while True:
         now = time.time()
-        e, dt, last = now - t0, now - last, now
-        if e < SWEEP_UP_SECONDS:
-            value = start_value + (peak - start_value) * smoothstep(0, 1, e / SWEEP_UP_SECONDS)
-        else:
-            if phys is None:
-                phys = NeedlePhysics(peak)
-                on_air_at = now
-            value = phys.step(target, 0.045, stiffness=2.6, damping_mult=0.85)
-            if abs(value - target) < 0.08 and abs(phys.velocity) < 0.4 and e > SWEEP_UP_SECONDS + 0.7:
-                break
-            if e > SWEEP_UP_SECONDS + 3.0:
-                break
+        e, dt, last = now - t0, min(now - last, 0.12), now
+        heading = start_value + (target - start_value) * smoothstep(0, 1, e / FIND_EASE_SECONDS)
+        if dt > 0:
+            value = phys.step(heading, dt, stiffness=FIND_STIFFNESS, damping_mult=FIND_DAMPING)
+        if on_air_at is None and (abs(value - target) < FIND_NEAR or e > FIND_EASE_SECONDS * 2.5):
+            on_air_at = now
         lit_on = on_air_at is not None and _pattern(ON_AIR_FLICKER, now - on_air_at)
         face = base_on if lit_on else base_off
         show_frame(_with_decor(_needle_frame(face, value, night_mode), decor, night_mode, now, dt))
-    # let ON AIR finish catching if the needle beat it
-    while on_air_at is not None and time.time() - on_air_at < ON_AIR_FLICKER[-1][0] + 0.02:
-        now = time.time()
-        face = base_on if _pattern(ON_AIR_FLICKER, now - on_air_at) else base_off
-        show_frame(_with_decor(_needle_frame(face, target, night_mode), decor, night_mode, now, 0.0))
+        if on_air_at is not None and now - on_air_at > ON_AIR_FLICKER[-1][0] + 0.02:
+            if abs(value - target) < 0.05 and abs(phys.velocity) < 0.25 or e > FIND_LONGEST:
+                break
 
 
 def _play_boot_ignition(night_mode, target_temp, decor):
@@ -590,7 +592,7 @@ def _play_boot_ignition(night_mode, target_temp, decor):
     logo_color = pal["logo_night"] if night_mode else pal["logo_day"]
     black = Image.new("RGB", (WIDTH, HEIGHT), (0, 0, 0))
     big_top = _logo_top_for_centre(LOGO_BIG_WIDTH, HEIGHT // 2)
-    start_value = target_temp - NEEDLE_BOOT_OFFSET
+    start_value = target_temp - FIND_FROM
     # the face (OFF AIR, then ON AIR) built up front, on the black screen
     base_off = _settled_frame(night_mode, start_value, with_gauge=False, connected=False)
     base_on = _settled_frame(night_mode, start_value, with_gauge=False, connected=True)
@@ -655,8 +657,8 @@ def _play_boot_ignition(night_mode, target_temp, decor):
         f.paste(b, (int(WIDTH / 2 - lw / 2), int(home_top + _logo_height_for(LOGO_HOME_WIDTH) / 2 - lh / 2)), b)
         show_frame(f)
 
-    # 5. the startup sweep, ON AIR catching at the top of it (the touch plays on)
-    _gauge_sweep(base_off, base_on, start_value, target_temp, night_mode, decor)
+    # 5. the needle finds the reading, ON AIR catching as it gets there (the touch plays on)
+    _find_reading(base_off, base_on, start_value, target_temp, night_mode, decor)
     # if the touch is still mid-way, let it finish its moment before the loop takes over
     last = time.time()
     while decor is not None and time.time() - touch_start < hold:

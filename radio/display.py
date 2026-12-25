@@ -4,6 +4,7 @@ from PIL import Image
 import numpy as np
 import mmap
 import os as _os
+import threading
 
 from radio.look import CRISP
 
@@ -126,20 +127,6 @@ def _rows_to_rgb565(arr, y0=0):
     return ((r << 11) | (g << 5) | b).astype("<u2")
 
 
-def frame_to_rgb565(frame):
-    """PIL frame -> the panel's 16-bit pixels (white balance applied)."""
-    arr = np.asarray(frame.convert("RGB"), dtype=np.uint8)
-    if arr.shape[0] != HEIGHT or arr.shape[1] != WIDTH:
-        # an odd-sized picture: packed plainly, no dither (as it always was)
-        r = _RED_LUT[arr[:, :, 0]].astype(np.uint16) >> 3
-        g = arr[:, :, 1].astype(np.uint16) >> 2
-        b = _BLUE_LUT[arr[:, :, 2]].astype(np.uint16) >> 3
-        return ((r << 11) | (g << 5) | b).astype("<u2")
-    return _rows_to_rgb565(arr, 0)
-
-
-_prev_rgb = None          # the last frame shown, as plain RGB - to spot which rows changed
-_prev_rgb565 = None       # the same frame as the panel's 16-bit pixels, for dirty-row diffing
 _force_full_write = True  # first frame (and after any failure) writes everything
 
 # Profiling counters for the partial-write path - main_loop prints these
@@ -168,88 +155,212 @@ def _runs(rows, gap):
 
 MERGE_GAP = 8
 
+# ---------------------------------------------------------------------------
+# Getting it onto the glass. Left to itself the screen's driver waits a 30th of
+# a second for more changes, then sends EVERYTHING between the highest and the
+# lowest changed row as one block - the colon at the top and the seconds at the
+# bottom changing together cost a whole screen (0.11 s on this panel's wire),
+# and anything drawn meanwhile has to wait for it. So the radio does the
+# sending itself: each separate area goes on its own, straight away (fsync on
+# the framebuffer makes the driver send now, and returns once it's on the
+# glass), from a thread of its own while the next picture is being drawn.
+# ---------------------------------------------------------------------------
+SPLIT_GAP = 24            # areas closer together than this many rows still go as one
 
-def show_frame(frame):
+_last_frame = None        # the very picture object last shown (see show_frame's kept)
+_shown = None             # its pixels (RGBX), to spot which rows changed
+_panel = None             # what the panel holds, as 16-bit pixels
+_changed = None
+_native = None            # the small compiled converter, or False to do it with numpy
+_can_sync = True
+
+
+def _load_native():
+    """radio/native/fastfb.c does the comparing and converting in one pass, some
+    ten times quicker than numpy. Only used if it loads on this machine and
+    gives exactly the same pixels in a trial run - otherwise it's numpy."""
+    global _native
+    if _native is not None:
+        return _native
+    _native = False
+    if not CRISP:
+        return False
+    try:
+        import ctypes
+        import platform
+        import struct
+        machine = platform.machine()
+        if struct.calcsize("P") == 4 and (machine.startswith("arm") or machine == "aarch64"):
+            machine = "armv7l"
+        path = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "native", f"fastfb-{machine}.so")
+        if not _os.path.exists(path):
+            return False
+        lib = ctypes.CDLL(path)
+        lib.fastfb_diff.restype = ctypes.c_int
+        lib.fastfb_diff.argtypes = [ctypes.c_char_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int]
+        lib.fastfb_init.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+        lib.fastfb_init(_RED_LUT.tobytes(), _BLUE_LUT.tobytes())
+        x, y = np.meshgrid(np.arange(WIDTH), np.arange(HEIGHT))
+        trial = np.stack([x % 256, (x * 7 + 31) % 256, (y + x * 3) % 256, 0 * x], axis=2).astype(np.uint8)
+        prev, out, ch = np.zeros_like(trial), np.zeros((HEIGHT, WIDTH), np.uint16), np.zeros(HEIGHT, np.uint8)
+        lib.fastfb_diff(trial.tobytes(), prev.ctypes.data, out.ctypes.data, ch.ctypes.data, 1)
+        if np.array_equal(out, _rows_to_rgb565(trial[:, :, :3], 0)):
+            _native = lib
+        else:
+            print("Fast screen converter gave different pixels - using the slower one.")
+    except Exception as e:
+        print(f"Fast screen converter not used ({e}).")
+    return _native
+
+
+def _push(y0, data):
+    """One area onto the glass."""
+    global _can_sync
+    start = y0 * WIDTH * 2
+    _fb_map[start:start + len(data)] = data
+    if _can_sync:
+        try:
+            _os.fsync(_fb_handle)
+        except OSError as e:
+            _can_sync = False            # it will send by itself a moment later, like it always did
+            print(f"Screen driver can't be told to send now ({e}) - leaving the timing to it.")
+
+
+class _Pusher(threading.Thread):
+    """Sends finished areas to the panel while the main loop draws the next
+    picture. Two bare locks rather than Events: the shutdown signal can land in
+    the middle of a hand-over, and its animation then comes through here too."""
+
+    def __init__(self):
+        super().__init__(daemon=True, name="screen")
+        self._go, self._free = threading.Lock(), threading.Lock()
+        self._go.acquire()
+        self._jobs = ()
+        self.failed = False
+
+    def submit(self, jobs):
+        if not self._free.acquire(timeout=2.0):
+            return False                 # the panel isn't answering
+        self._jobs = jobs
+        self._go.release()
+        return True
+
+    def wait(self, timeout):
+        """True once everything handed over so far is on the glass."""
+        if self._free.acquire(timeout=timeout):
+            self._free.release()
+            return True
+        return False
+
+    def run(self):
+        while True:
+            self._go.acquire()
+            jobs, self._jobs = self._jobs, ()
+            try:
+                for y0, data in jobs:
+                    _push(y0, data)
+            except Exception as e:
+                self.failed = True
+                print(f"Frame write failed: {e}")
+            self._free.release()
+
+
+_pusher = None
+
+
+def _submit(jobs):
+    global _pusher
+    if _pusher is None:
+        _pusher = _Pusher()
+        _pusher.start()
+    return _pusher.submit(jobs)
+
+
+def flush(timeout=1.0):
+    """Wait until the last picture is really on the glass (before exiting)."""
+    if _pusher is not None:
+        _pusher.wait(timeout)
+
+
+def fresh_start():
+    """For the shutdown signal, which can interrupt the main loop halfway
+    through a hand-over: start again with a clean one, next picture in full."""
+    global _pusher, _force_full_write, _last_frame
+    flush(0.3)
+    _pusher, _force_full_write, _last_frame = None, True, None
+
+
+def show_frame(frame, kept=False):
     """Send one finished PIL frame to the physical display.
 
-    Only the rows that actually changed since the last frame get written.
-    The panel is 480x320 at 2 bytes/pixel = 307,200 bytes for a full frame,
-    and pushing that over SPI is a hard bandwidth wall (~153ms at 16MHz) -
-    which became THE bottleneck once the old fixed 150ms frame sleep was
-    removed. Most frames only change a narrow band (the clock digits, the
-    needle, the volume gauge), so writing just that row span instead of the
-    whole buffer cuts the transfer proportionally. Rows are contiguous in
-    the framebuffer, so a changed-row span is still a single flat write -
-    no per-rectangle bookkeeping needed.
+    Only the rows that changed since the last frame are converted to the
+    panel's pixel format and sent, each separate area on its own.
 
-    And only those rows get converted to the panel's pixel format: turning
-    the whole picture into 16-bit colour (white balance, dither, packing) used
-    to happen for every frame, though an animation usually moves a strip of
-    it. Changed rows are found by comparing the plain RGB first - a single
-    cheap pass - and just those bands are converted. Same bytes on the
-    screen as before; a good part of each animated frame's work saved."""
-    global _prev_rgb, _prev_rgb565, _force_full_write
+    kept=True is a promise that the caller never draws on a picture it has
+    already shown. Then handing over the very same one again costs nothing -
+    most of the day, that's most of the frames."""
+    global _last_frame, _shown, _panel, _changed, _force_full_write
     global _fb_rows_written, _fb_write_calls, _fb_skipped_frames
 
+    if _pusher is not None and _pusher.failed:
+        _pusher.failed, _force_full_write = False, True
+    if kept and frame is _last_frame and not _force_full_write:
+        _fb_skipped_frames += 1
+        return
     if not _init_framebuffer():
         return
     try:
-        arr = np.asarray(frame if frame.mode == "RGB" else frame.convert("RGB"))
-        if arr.shape[0] != HEIGHT or arr.shape[1] != WIDTH:
-            rgb565 = frame_to_rgb565(frame)
-            _fb_map.seek(0)
-            _fb_map.write(rgb565.tobytes())
-            _prev_rgb = _prev_rgb565 = None
+        rgb = frame if frame.mode == "RGB" else frame.convert("RGB")
+        if rgb.size != (WIDTH, HEIGHT):
+            rgb = rgb.resize((WIDTH, HEIGHT))
+        if _shown is None:
+            _shown = np.zeros((HEIGHT, WIDTH, 4), np.uint8)
+            _panel = np.zeros((HEIGHT, WIDTH), np.uint16)
+            _changed = np.zeros(HEIGHT, np.uint8)
             _force_full_write = True
-            _fb_rows_written += rgb565.shape[0]
-            _fb_write_calls += 1
-            return
-
-        if _force_full_write or _prev_rgb565 is None or _prev_rgb is None:
-            rgb565 = _rows_to_rgb565(arr, 0)
-            _fb_map.seek(0)
-            _fb_map.write(rgb565.tobytes())
-            _prev_rgb, _prev_rgb565 = arr, rgb565
-            _force_full_write = False
-            _fb_rows_written += rgb565.shape[0]
-            _fb_write_calls += 1
-            return
-
-        rgb_rows = np.flatnonzero(np.any(arr.reshape(HEIGHT, -1) != _prev_rgb.reshape(HEIGHT, -1), axis=1))
-        if rgb_rows.size == 0:
-            # Nothing moved at all - skip the SPI transfer entirely.
+        force = _force_full_write
+        _force_full_write = True                  # until this one has been handed over
+        lib = _load_native()
+        if lib:
+            n = lib.fastfb_diff(rgb.tobytes("raw", "RGBX"), _shown.ctypes.data, _panel.ctypes.data,
+                                _changed.ctypes.data, 1 if force else 0)
+            rows = np.flatnonzero(_changed) if n else ()
+        else:
+            rows = _diff_with_numpy(np.asarray(rgb), force)
+        jobs = [(a, _panel[a:b].tobytes()) for a, b in _runs(rows, SPLIT_GAP)] if len(rows) else ()
+        if jobs and not _submit(jobs):
+            return                                # not taken - the next picture goes out in full
+        _force_full_write = False
+        _last_frame = frame
+        if not jobs:
             _fb_skipped_frames += 1
             return
-
-        # Convert just the bands that changed, and note which of their rows
-        # really differ on the panel (a change too small to survive the
-        # 16-bit rounding isn't worth sending).
-        changed = []
-        for a, b in _runs(rgb_rows, MERGE_GAP):
-            band = _rows_to_rgb565(arr[a:b], a)
-            rows = np.flatnonzero(np.any(band != _prev_rgb565[a:b], axis=1))
-            if rows.size:
-                changed.append(rows + a)
-                _prev_rgb565[a:b] = band
-        _prev_rgb = arr
-        if not changed:
-            _fb_skipped_frames += 1
-            return
-
-        # Write each contiguous RUN of changed rows separately rather than
-        # one min-to-max span - otherwise a change at the top (clock digits)
-        # plus one at the bottom (logo/gauge) repaints everything between
-        # them, even though the middle never moved. Runs are merged when the
-        # untouched gap between them is small, since a handful of extra rows
-        # is cheaper than the overhead of another seek+write.
-        row_bytes = WIDTH * 2
-        for y0, y1 in _runs(np.concatenate(changed), MERGE_GAP):
-            _fb_map.seek(y0 * row_bytes)
-            _fb_map.write(_prev_rgb565[y0:y1].tobytes())
-            _fb_rows_written += (y1 - y0)
+        _fb_rows_written += sum(len(d) for _, d in jobs) // (WIDTH * 2)
         _fb_write_calls += 1
     except Exception as e:
         # Any failure invalidates our idea of what's on screen, so the next
         # frame repaints in full rather than diffing against a stale copy.
         _force_full_write = True
+        _last_frame = None
         print(f"Frame write failed: {e}")
+
+
+def _diff_with_numpy(arr, force):
+    """What fastfb does, without it: update _shown and _panel, return the rows
+    that differ on the panel (a change too small to survive the 16-bit
+    rounding isn't worth sending)."""
+    old = _shown[:, :, :3]
+    if force:
+        old[:] = arr
+        _panel[:] = _rows_to_rgb565(arr, 0)
+        return np.arange(HEIGHT)
+    rows = np.flatnonzero(np.any(arr != old, axis=(1, 2)))
+    out = []
+    for a, b in (_runs(rows, MERGE_GAP) if rows.size else ()):
+        band = _rows_to_rgb565(arr[a:b], a)
+        r = np.flatnonzero(np.any(band != _panel[a:b], axis=1))
+        if r.size:
+            out.append(r + a)
+            _panel[a:b] = band
+        old[a:b] = arr[a:b]
+    return np.concatenate(out) if out else ()

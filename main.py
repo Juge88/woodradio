@@ -39,7 +39,7 @@ from radio.face import (bulb_breathe, draw_volume_gauge, face_content_key, rende
 from radio.forecast import draw_forecast_overlay
 from radio.logs import _log_throttled
 import radio.health as health
-from radio import weatherfx
+from radio import dial, dialpops, weatherfx
 import themes.gust as theme_gust
 from radio.gfx import (_radial_glow, _render_section_times, fonts, Lamp, NeedlePhysics,
     PROFILING, smoothstep)
@@ -109,7 +109,9 @@ def _handle_sigterm(signum, frame_arg):
     if state.powering_off:
         # The Pi is shutting down on purpose (long knob hold) - keep the
         # "safe to unplug" note on screen; the panel holds its last picture.
+        display.flush()
         _sys.exit(0)
+    display.fresh_start()
     _pause_radio_if_playing()
     try:
         # Last known sunrise/sunset - no network call on the way out.
@@ -118,6 +120,7 @@ def _handle_sigterm(signum, frame_arg):
         play_shutdown_sequence(fonts, night_mode, 65.0)
     except Exception as e:
         print(f"Shutdown sequence failed: {e}")
+    display.flush()
     _sys.exit(0)
 
 
@@ -174,6 +177,7 @@ def _power_off():
             d.text(((WIDTH - w) / 2, y), text, font=font, fill=col)
             y += 30
         show_frame(img)
+        display.flush()
 
     big = fonts.get("artist") or next(iter(fonts.values()))
     note([("Shutting down...", big, (200, 190, 175))])
@@ -190,6 +194,9 @@ def _power_off():
     state.powering_off = False
     state.power_off_requested = False
     return False
+
+
+_BLACK = Image.new("RGB", (WIDTH, HEIGHT), (0, 0, 0))
 
 
 def main_loop():
@@ -381,7 +388,7 @@ def main_loop():
                 # Dark until the knob is held again - or until music starts
                 # playing on the radio (the network worker keeps a slow
                 # Spotify poll going while asleep, to notice exactly that).
-                show_frame(Image.new("RGB", (WIDTH, HEIGHT), (0, 0, 0)))
+                show_frame(_BLACK, kept=True)    # sent once; the same picture again costs nothing
                 time.sleep(0.1)
                 continue
 
@@ -417,6 +424,7 @@ def main_loop():
             radio_playback = _believable_playback(playback_snap, now_ts)
             is_playing = radio_playback is not None
             state.on_face = not is_playing
+            _plain = not is_playing and dial.ready()     # the plain face is up: it has pop-ups of its own
 
             current_night_mode = is_night_mode(sunrise_time, sunset_time)
             if current_night_mode != prev_night_mode and not transitioning:
@@ -456,7 +464,7 @@ def main_loop():
             digit_roll_progress = None
             if digit_roll_active:
                 elapsed = now_ts - digit_roll_start
-                digit_roll_progress = min(1.0, elapsed / 0.28)
+                digit_roll_progress = min(1.0, elapsed / (dial.ROLL_SECONDS if _plain else 0.28))
                 if digit_roll_progress >= 1.0:
                     digit_roll_active = False
                     digit_roll_progress = None
@@ -518,7 +526,12 @@ def main_loop():
                 # tiny needle drift wait until the clip is done, so a ~140ms
                 # face rebuild never lands in the middle of it. Real changes
                 # (the minute, a transition, the forecast...) still go through.
-                _hold = any(themes.hold_face(decor) for theme, decor in theme_decor if theme.active())
+                _hold = any(themes.hold_face(decor) for theme, decor in theme_decor if theme.NAME in themes.showing())
+                if (digit_roll_active or _cached_mid_roll) and _cached_lamp_level is not None and _plain:
+                    # a change of lamp level touches every row of the screen, and
+                    # sending all of it just as the minute starts to roll cost
+                    # the roll its first few steps - so that waits a moment
+                    lamp_level = _cached_lamp_level
                 _needs_render = (
                     _cached_clock_frame is None
                     or _face_key != _cached_face_key
@@ -546,7 +559,8 @@ def main_loop():
                                           digit_roll_progress=digit_roll_progress,
                                           old_minute=digit_roll_old_minute if digit_roll_active else None,
                                           new_minute=_minute_str, hour_str=_hour_str,
-                                          connected=connected, needle_energy=needle_energy)
+                                          connected=connected, needle_energy=needle_energy,
+                                          show_gauge=not _forecast_showing)
                     _cached_clock_frame = frame
                     _cached_needle_value = needle_value
                     _cached_bulb_level = bulb_level
@@ -561,7 +575,7 @@ def main_loop():
 
                 if _forecast_showing:
                     frame = frame.copy()
-                    draw_forecast_overlay(frame, current_night_mode, _forecast_data)
+                    (dialpops.forecast if _plain else draw_forecast_overlay)(frame, current_night_mode, _forecast_data)
 
             _prof_render_total += time.perf_counter() - _prof_render_start
 
@@ -573,7 +587,7 @@ def main_loop():
             # while it's the one wearing it - on a Flyers game day in October,
             # Halloween's spider doesn't drop in front of the skyline.
             _look_owner = themes.look_theme()
-            _showing = tuple(theme.NAME for theme, decor in theme_decor if theme.active())
+            _showing = themes.showing()
             if (_showing, current_night_mode) != _kick_key:
                 # a theme just showed up (boot, wake, the knob, dusk/dawn):
                 # don't make anyone wait minutes for its first animation
@@ -584,13 +598,15 @@ def main_loop():
                         themes.kick_decor(decor, now_ts)
                 _kick_key = (_showing, current_night_mode)
             for theme, decor in theme_decor:
-                if theme.active() and (getattr(theme, "LOOK", None) is None or theme is _look_owner):
+                if theme.NAME in _showing and (getattr(theme, "LOOK", None) is None or theme is _look_owner):
                     if is_playing:
                         # over a song's artwork only the theme's gust blows
                         # through now and then (leaves, snow, shamrocks...) -
                         # nothing else from the scene carries over
-                        _dressed = frame.copy()
                         try:
+                            if not themes.gust_due(decor, now_ts):
+                                continue
+                            _dressed = frame.copy()
                             themes.draw_gust(decor, _dressed, current_night_mode, now_ts)
                             frame = _dressed
                         except Exception:
@@ -631,7 +647,10 @@ def main_loop():
             volume_needle_value = volume_needle.step(state._current_volume, dt, stiffness=1.6)
             _vol_elapsed = time.time() - state._volume_last_change_ts if state._volume_last_change_ts > 0 else 999.0
             _vol_brightness = max(0.0, 1.0 - _vol_elapsed / VOLUME_GAUGE_ACTIVE_SECONDS)
-            frame = draw_volume_gauge(frame, volume_needle_value, _vol_brightness, current_night_mode)
+            if _plain:
+                frame = dialpops.volume(frame, volume_needle_value, _vol_brightness, current_night_mode, now_ts)
+            else:
+                frame = draw_volume_gauge(frame, volume_needle_value, _vol_brightness, current_night_mode)
 
             # The health screen (tap the ON AIR corner) - over everything, on
             # the face or a song alike.
@@ -643,8 +662,12 @@ def main_loop():
             _note = state.toast[0] if now_ts < state.toast[1] else None
             if _note is None and not is_playing and int(now_ts) % 60 < 20:
                 _note = signed_out_note(now_ts)      # shown 20 s of every minute, not nagging
-            if _note:
-                frame = _draw_note(frame.copy(), _note)
+            if _plain:
+                frame = dialpops.note(frame, _note, current_night_mode, now_ts)    # (None too: the plate has to drop away)
+            else:
+                dialpops.forget_note()
+                if _note:
+                    frame = _draw_note(frame.copy(), _note)
 
             if controls._last_tap_ts and (now_ts - controls._last_tap_ts) < TAP_PULSE_DURATION:
                 _tap_p = (now_ts - controls._last_tap_ts) / TAP_PULSE_DURATION
@@ -658,7 +681,7 @@ def main_loop():
                                              int(controls._last_tap_y - TAP_PULSE_RADIUS)), _tap_glow)
 
             _prof_write_start = time.perf_counter()
-            show_frame(frame)
+            show_frame(frame, kept=True)
             _prof_write_total += time.perf_counter() - _prof_write_start
             _prof_count += 1
             if PROFILING and now_ts - _prof_last_print >= 3.0 and _prof_count > 0:
@@ -698,10 +721,11 @@ def main_loop():
                        or abs(volume_needle.velocity) > 0.05
                        or (controls._last_tap_ts and now_ts - controls._last_tap_ts < TAP_PULSE_DURATION)
                        or now_ts < state.toast[1] + 0.5
+                       or dialpops.busy(now_ts)
                        or _wx.busy(now_ts)
                        or any((themes.gust_busy(decor) if is_playing else themes.decor_busy(decor))
                               for theme, decor in theme_decor
-                              if theme.active() and (getattr(theme, "LOOK", None) is None
+                              if theme.NAME in _showing and (getattr(theme, "LOOK", None) is None
                                                      or theme is _look_owner)))
             if _moving:
                 _busy_until = now_ts + BUSY_HOLD_SECONDS

@@ -8,6 +8,7 @@ reads the record that radio/spotify.py keeps of every real call, plus one
 live test per opening (a single devices lookup, never while a rate-limit hold
 is on). The drawing loop only ever paints what was last collected."""
 
+import datetime
 import glob
 import os
 import re
@@ -179,6 +180,7 @@ def _sample_slow():
     d["raspotify"] = _run(["systemctl", "is-active", "raspotify"], any_exit=True) or "unknown"
     ntp = _run(["timedatectl", "show", "-p", "NTPSynchronized", "--value"])
     d["clock_synced"] = {"yes": True, "no": False}.get(ntp)
+    d["popfix"] = _run(["systemctl", "is-active", "silence-keepalive.service"], any_exit=True) or "unknown"
     restarts = _run(["systemctl", "show", "woodradio.service", "-p", "NRestarts", "--value"])
     d["restarts"] = int(restarts) if restarts.isdigit() else None
     d.update(_sample_audio())
@@ -418,10 +420,16 @@ def audio_rows(now=None):
         rows.append(("OUTPUT", "no audio output found", BAD if cards else None))
     elif says_playing and not flowing:
         rows.append(("OUTPUT", "SILENT (Spotify says playing)", BAD))
-    elif flowing:
+    elif flowing and (says_playing or d.get("popfix") != "active"):
         rows.append(("OUTPUT", "sound is flowing", GOOD))
     else:
         rows.append(("OUTPUT", "idle (nothing playing)", GOOD))
+    # the silent stream that keeps the amp awake between songs (it was quietly
+    # off from 2026-10-12 to v80 - this row is so that can't happen again)
+    pf = d.get("popfix")
+    if pf not in (None, "", "unknown"):
+        rows.append(("POP FIX", "on" if pf in ("active", "activating") else "OFF (you may hear pops)",
+                     GOOD if pf in ("active", "activating") else WATCH))
     mx = d.get("mixer")
     if mx is None:
         rows.append(("MIXER", "no mixer control", None))
@@ -462,17 +470,16 @@ def spotify_rows(now=None):
 
     rows.append(("HOLD", f"resumes in {_dur(hold)}" if hold > 0 else "none", BAD if hold > 0 else GOOD))
 
-    has_tok, exp, has_refresh = spotify.spotify_token_info()
-    if not has_tok:
-        rows.append(("LOGIN", "NO SAVED LOGIN", BAD))
-    elif not has_refresh:
-        rows.append(("LOGIN", "NO REFRESH KEY", BAD))
-    elif kind == "auth" and recent_fail:
-        rows.append(("LOGIN", "REJECTED - RE-AUTH", BAD))
-    elif exp is not None and exp < 0:
-        rows.append(("LOGIN", "renews on next call", WATCH))
+    # Spotify ends a sign-in six months after it was made (radio/spotify.py)
+    si = spotify.sign_in_state(now)
+    until = datetime.datetime.fromtimestamp(si["until"])
+    day = f"{until:%b} {until.day}" if si["exact"] else f"about {until:%b} {until.day}"
+    if si["state"] == "out" or (kind == "auth" and recent_fail):
+        rows.append(("LOGIN", "NEEDS SIGNING IN", BAD))
+    elif si["state"] == "soon":
+        rows.append(("LOGIN", f"runs out {day}" if si["days"] > 0 else "runs out any day", WATCH))
     else:
-        rows.append(("LOGIN", "saved, renews itself", GOOD))
+        rows.append(("LOGIN", f"good to {day}", GOOD))
 
     with _check_lock:
         ck = dict(_check)
@@ -538,9 +545,8 @@ def advice(sys_rows, sp_rows, now=None):
     d = _sys
     lookup = {label: (value, lvl) for label, value, lvl in sp_rows if label}
     link = lookup.get("LINK", ("", None))[0]
-    if "SIGN-IN" in link or "REJECTED" in lookup.get("LOGIN", ("",))[0] or "NO SAVED" in lookup.get("LOGIN", ("",))[0] \
-            or "NO REFRESH" in lookup.get("LOGIN", ("",))[0]:
-        return "Spotify login lost - it needs re-authorising on the Pi.", BAD
+    if "SIGN-IN" in link or "NEEDS SIGNING" in lookup.get("LOGIN", ("",))[0]:
+        return "Sign in to Spotify again: app, More, Spotify sign-in.", BAD
     if "RATE" in link:
         return "Spotify is rate-limiting - leave it, it recovers by itself.", WATCH
     if d.get("raspotify") not in (None, "", "active", "unknown"):
@@ -572,6 +578,8 @@ def advice(sys_rows, sp_rows, now=None):
     bad = [r for r in list(sys_rows) + list(sp_rows) + audio_rows(now) if r[2] == BAD]
     if bad:
         return f"Needs a look: {bad[0][0].title()}.", BAD
+    if lookup.get("LOGIN", ("",))[0].startswith("runs out"):
+        return "Spotify sign-in runs out soon - renew it in the app.", WATCH
     watch = [r for r in list(sys_rows) + list(sp_rows) + audio_rows(now) if r[2] == WATCH]
     if watch:
         return f"Mostly fine - keep an eye on {watch[0][0].title()}.", WATCH

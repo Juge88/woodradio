@@ -54,7 +54,7 @@ def current(condition, extra, now=None):
     """(kind, intensity 0..1, windy) for what's outside - or what the app is
     previewing. kind is None for nothing to show."""
     now = now or time.time()
-    s = settings.load("settings") or {}
+    s = settings.view("settings") or {}
     pv = s.get("weather_preview") or {}
     if pv.get("kind") in KINDS and now < float(pv.get("until") or 0):
         k = pv["kind"]
@@ -243,7 +243,7 @@ class WeatherFX:
         new preview starts, so the caller can blow the theme's gust right away
         rather than leave you waiting for it."""
         self.kind, self.level, self.windy = current(condition, extra, now)
-        pv = (settings.load("settings") or {}).get("weather_preview") or {}
+        pv = (settings.view("settings") or {}).get("weather_preview") or {}
         previewing = bool(pv.get("kind")) and now < float(pv.get("until") or 0)
         try:                                     # snow piling up on the holiday scenes (radio/snowpack.py)
             if not previewing:

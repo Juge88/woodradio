@@ -18,7 +18,7 @@ from radio.gfx import (_rf_mark, blend_color, build_diffuse_illumination_field, 
 from radio.look import CRISP
 import radio.gfx as gfx
 import themes
-from radio import snowpack
+from radio import dial, snowpack
 
 # ======================================================================
 # Logo
@@ -777,11 +777,16 @@ def composite_gauge_with_fade(img, gauge_layer, alpha_mult, y_offset=0):
 
 def render_frame(t, night_progress, gauge_alpha, needle_value, lamp_level, bulb_level,
                   digit_roll_progress=None, old_minute=None, new_minute="45", hour_str="8",
-                  connected=True, needle_energy=0.0):
+                  connected=True, needle_energy=0.0, show_gauge=None):
     """night_progress: 0 = full day, 1 = full night (drives background/text crossfade).
     gauge_alpha: independent 0..1 - dissolves during the transition, then fades back
-    in afterward once night mode has settled, using night-mode colors."""
-    pass  # (shared state now lives in its own module)
+    in afterward once night mode has settled, using night-mode colors.
+    show_gauge: the plain face only (radio/dial.py) - whether the gauge is there at
+    all. Its gauge stays put at dusk and dawn, while the light changes round it."""
+    if dial.ready():
+        return dial.render(smoothstep(0, 1, night_progress), needle_value, hour_str, new_minute, connected, lamp_level,
+                           gauge=gauge_alpha > 0.02 if show_gauge is None else show_gauge,
+                           roll=digit_roll_progress, old_minute=old_minute)
     _t0 = time.perf_counter()
 
     pal = face_palette()

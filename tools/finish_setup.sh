@@ -14,12 +14,40 @@
 #                      within a couple of minutes; if the whole Pi ever locks
 #                      up, it reboots itself.
 # Every file it changes is saved first with a ".before-finish" copy.
+#
+# "finish_setup.sh heartbeat" does only the first half of 3 - updates use it to
+# make sure that part is there.
 
 if [ "$(id -u)" != 0 ]; then
     echo "This needs sudo:   sudo bash $0"
     exit 1
 fi
 save() { [ -f "$1" ] && [ ! -f "$1.before-finish" ] && cp "$1" "$1.before-finish"; }
+
+heartbeat() {
+cat > /usr/local/bin/woodradio-heartbeat-check <<'SH'
+#!/bin/bash
+# Restart the radio's program if it's running but has stopped checking in
+# (its main loop writes this file every 10 seconds).
+F=/dev/shm/woodradio.heartbeat
+systemctl is-active --quiet woodradio.service || exit 0
+started=$(systemctl show -p ActiveEnterTimestamp --value woodradio.service)
+up=$(( $(date +%s) - $(date -d "$started" +%s 2>/dev/null || date +%s) ))
+[ "$up" -lt 180 ] && exit 0
+if [ ! -f "$F" ] || [ $(( $(date +%s) - $(stat -c %Y "$F") )) -gt 120 ]; then
+    logger -t woodradio-watchdog "radio stopped checking in - restarting it"
+    systemctl restart woodradio.service
+fi
+SH
+chmod 755 /usr/local/bin/woodradio-heartbeat-check
+printf '[Unit]\nDescription=Restart the wood radio if it freezes\n\n[Service]\nType=oneshot\nExecStart=/usr/local/bin/woodradio-heartbeat-check\n' \
+    > /etc/systemd/system/woodradio-heartbeat.service
+printf '[Unit]\nDescription=Check on the wood radio every minute\n\n[Timer]\nOnBootSec=3min\nOnUnitActiveSec=1min\n\n[Install]\nWantedBy=timers.target\n' \
+    > /etc/systemd/system/woodradio-heartbeat.timer
+systemctl daemon-reload
+systemctl enable --now woodradio-heartbeat.timer >/dev/null 2>&1
+}
+if [ "${1:-}" = heartbeat ]; then heartbeat; exit 0; fi
 
 echo "== 1. Clean boot"
 CMD=/boot/firmware/cmdline.txt
@@ -77,27 +105,7 @@ echo "== 3. Watchdogs"
 mkdir -p /etc/systemd/system.conf.d
 printf '[Manager]\nRuntimeWatchdogSec=15\n' > /etc/systemd/system.conf.d/radio-watchdog.conf
 echo "   Pi reboots itself if it ever locks up completely"
-cat > /usr/local/bin/woodradio-heartbeat-check <<'SH'
-#!/bin/bash
-# Restart the radio's program if it's running but has stopped checking in
-# (its main loop writes this file every 10 seconds).
-F=/dev/shm/woodradio.heartbeat
-systemctl is-active --quiet woodradio.service || exit 0
-started=$(systemctl show -p ActiveEnterTimestamp --value woodradio.service)
-up=$(( $(date +%s) - $(date -d "$started" +%s 2>/dev/null || date +%s) ))
-[ "$up" -lt 180 ] && exit 0
-if [ ! -f "$F" ] || [ $(( $(date +%s) - $(stat -c %Y "$F") )) -gt 120 ]; then
-    logger -t woodradio-watchdog "radio stopped checking in - restarting it"
-    systemctl restart woodradio.service
-fi
-SH
-chmod 755 /usr/local/bin/woodradio-heartbeat-check
-printf '[Unit]\nDescription=Restart the wood radio if it freezes\n\n[Service]\nType=oneshot\nExecStart=/usr/local/bin/woodradio-heartbeat-check\n' \
-    > /etc/systemd/system/woodradio-heartbeat.service
-printf '[Unit]\nDescription=Check on the wood radio every minute\n\n[Timer]\nOnBootSec=3min\nOnUnitActiveSec=1min\n\n[Install]\nWantedBy=timers.target\n' \
-    > /etc/systemd/system/woodradio-heartbeat.timer
-systemctl daemon-reload
-systemctl enable --now woodradio-heartbeat.timer >/dev/null 2>&1
+heartbeat
 echo "   radio program restarted automatically if it ever freezes"
 
 echo

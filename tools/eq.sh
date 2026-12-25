@@ -5,6 +5,8 @@
 #
 #   sudo bash ~/woodradio/tools/eq.sh natural  the pick - warm, clean, easy to listen to
 #   sudo bash ~/woodradio/tools/eq.sh fuller   same, with a touch more bass warmth
+#   sudo bash ~/woodradio/tools/eq.sh deep     the same mids and treble as fuller, with real low bass at
+#                                              everyday volume that steps back by itself as it gets loud
 #   sudo bash ~/woodradio/tools/eq.sh softer   same, with the treble relaxed further
 #   sudo bash ~/woodradio/tools/eq.sh natural -8   same, whole radio 8 dB quieter (so 100% stays clean)
 #   sudo bash ~/woodradio/tools/eq.sh off      back to exactly how it was before
@@ -37,6 +39,9 @@
 #   +4 dB around 9.4 kHz  ...the rest of the hole
 #   -9 dB around 14.5 kHz removes the sharp peak - relaxed, never harsh
 #   overall -3 dB         headroom for the boosts, so nothing clips
+# "deep" (v80) isn't an EQ curve but one small filter written for this radio -
+# tools/native/radio_sound.c says what it does and why.
+#
 # How: Spotify (raspotify) plays into ALSA's "default" device; this puts that
 # chain of LADSPA filters (swh-plugins) in front of the dmix that feeds the
 # amp. Your original /etc/asound.conf is saved once as
@@ -83,8 +88,9 @@ case "$MODE" in
         awk -v t="$CT" 'BEGIN { exit !(t != 0) }' && BANDS="$BANDS $CT:7000:1.6"
         # boosts eat headroom - keep the loud end clean
         MAKEUP=$(awk -v m="$MAKEUP" -v b="$CB" 'BEGIN { if (b > 0) m -= b * 0.6; printf "%g", m }') ;;
+    deep)    BOOST=0; CENTRE=105; WIDTH=0.7;  HPF=0; MAKEUP=0; DIP=0; DIPHZ=4000; DIPW=1.0; LPF=0; CEIL=-4; REL=0.25; BANDS="" ;;
     off|status) ;;
-    *) echo "Use: sudo bash $0 fuller | natural | softer | bass | latenight | vocals | custom B M T L | off | status"; exit 1 ;;
+    *) echo "Use: sudo bash $0 fuller | deep | natural | softer | bass | latenight | vocals | custom B M T L | off | status"; exit 1 ;;
 esac
 
 if [ "$MODE" != off ] && [ "$MODE" != status ]; then
@@ -99,6 +105,9 @@ if [ "$LOUD" = 1 ] && [ "$MODE" != off ] && [ "$MODE" != status ]; then
     CEIL=-4; REL=0.3
     COMP="0 30 250 -14 3 6 8"      # RMS, attack ms, release ms, threshold dB, ratio, knee dB, makeup dB
     LOUDNOTE=" + louder"
+fi
+if [ "$MODE" = deep ]; then        # Louder is a setting inside its own filter
+    COMP=""; LOUDNOTE=$([ "$LOUD" = 1 ] && echo " + louder")
 fi
 
 if [ "$MODE" = status ]; then
@@ -174,10 +183,62 @@ for f in highpass_iir_1890 lowpass_iir_1891 single_para_1203 fast_lookahead_limi
     fi
 done
 
-if [ "$LOUD" = 1 ] && [ ! -f "$LIB/sc4_1882.so" ]; then
+if [ "$LOUD" = 1 ] && [ "$MODE" != deep ] && [ ! -f "$LIB/sc4_1882.so" ]; then
     echo "(The compressor for 'Louder' isn't on this radio - leaving Louder off.)"
     LOUD=0; COMP=""; LOUDNOTE=""; CEIL=-1.5; REL=0.8
     BOOST=$(awk -v b="$BOOST" 'BEGIN { printf "%g", b + 2 }'); HPF=$(awk -v h="$HPF" 'BEGIN { printf "%g", h - 8 }')
+fi
+
+# "deep" is its own small filter. It has to live in a system folder (Spotify's
+# player isn't allowed to look inside /home), and it's tried out - playing into
+# nothing, so it can't be heard - before the radio is switched over to it.
+DEEPLIB=${EQ_DEEPLIB:-/usr/local/lib/ladspa/radio_sound.so}
+NATIVE=$(cd "$(dirname "$0")" && pwd)/native
+deep_works() {
+    local t ok
+    t=$(mktemp)
+    cat > "$t" <<T
+pcm.nowhere { type null }
+pcm.try {
+    type plug
+    slave.pcm {
+        type ladspa
+        slave.pcm { type plug slave.pcm "nowhere" }
+        channels 2
+        path "/usr/local/lib/ladspa"
+        plugins [ {
+            label radio_deep
+            filename "$DEEPLIB"
+            policy none
+            input.bindings.0 "Input 1"
+            input.bindings.1 "Input 2"
+            output.bindings.0 "Output 1"
+            output.bindings.1 "Output 2"
+            input { controls [ 1 58 3 0 0 ] }
+        } ]
+    }
+}
+T
+    ALSA_CONFIG_PATH=$t timeout 10 aplay -q -D try -t raw -f S16_LE -r 44100 -c 2 -d 1 /dev/zero >/dev/null 2>&1; ok=$?
+    rm -f "$t"
+    return $ok
+}
+if [ "$MODE" = deep ]; then
+    SRC=${EQ_DEEPSRC:-$NATIVE/radio_sound-armv7l.so}
+    mkdir -p "$(dirname "$DEEPLIB")"
+    if ! cmp -s "$SRC" "$DEEPLIB" || ! deep_works; then
+        install -m 644 "$SRC" "$DEEPLIB"        # (makes a new file - never writes into the one that's playing)
+        if ! deep_works; then                   # the ready-made one won't run here: build it on the radio, if it can
+            T=$(mktemp -d)
+            if ! { command -v gcc >/dev/null && gcc -O2 -fno-math-errno -shared -fPIC -o "$T/r.so" "$NATIVE/radio_sound.c" -lm 2>/dev/null \
+                    && install -m 644 "$T/r.so" "$DEEPLIB" && deep_works; }; then
+                rm -rf "$T"
+                echo "This radio can't run the Deep sound - nothing changed."
+                exit 1
+            fi
+            rm -rf "$T"
+        fi
+    fi
 fi
 
 # save the original once (never overwrite it with an EQ version)
@@ -196,6 +257,7 @@ if [ "$DIP" != 0 ]; then
     TREBLE="$TREBLE
         {
             label singlePara
+            filename \"$LIB/single_para_1203.so\"
             input { controls [ $DIP $DIPHZ $DIPW ] }
         }"
 fi
@@ -203,6 +265,7 @@ if [ "$LPF" != 0 ]; then
     TREBLE="$TREBLE
         {
             label lowpass_iir
+            filename \"$LIB/lowpass_iir_1891.so\"
             input { controls [ $LPF 1 ] }
         }"
 fi
@@ -211,6 +274,7 @@ for b in $BANDS; do
     TREBLE="
         {
             label singlePara
+            filename \"$LIB/single_para_1203.so\"
             input { controls [ $BG $BF $BW ] }
         }$TREBLE"
 done
@@ -226,6 +290,7 @@ if [ -n "$COMP" ]; then
     COMPSTAGE="
         {
             label sc4
+            filename \"$LIB/sc4_1882.so\"
             policy none
             input.bindings.0 \"Left input\"
             input.bindings.1 \"Right input\"
@@ -241,15 +306,54 @@ if [ -n "$COMP" ]; then
     ttable.1.1 0.5"
 fi
 
+if [ "$MODE" = deep ]; then
+    ABOUT="low bass at everyday volume, stepping back as it gets loud"
+    FILTERS="
+        {
+            label radio_deep
+            filename \"$DEEPLIB\"
+            policy none
+            input.bindings.0 \"Input 1\"
+            input.bindings.1 \"Input 2\"
+            output.bindings.0 \"Output 1\"
+            output.bindings.1 \"Output 2\"
+            input { controls [ $LOUD 58 3 0 $TRIM ] }
+        }"
+else
+    ABOUT="bass +$BOOST dB at $CENTRE Hz, high-pass $HPF Hz$TDESC, level ${MAKEUP} dB"
+    FILTERS="
+        {
+            label highpass_iir
+            filename \"$LIB/highpass_iir_1890.so\"
+            input { controls [ $HPF 2 ] }
+        }
+        {
+            label singlePara
+            filename \"$LIB/single_para_1203.so\"
+            input { controls [ $BOOST $CENTRE $WIDTH ] }
+        }$TREBLE$COMPSTAGE
+        {
+            label fastLookaheadLimiter
+            filename \"$LIB/fast_lookahead_limiter_1913.so\"
+            policy none
+            input.bindings.0 \"Input 1\"
+            input.bindings.1 \"Input 2\"
+            output.bindings.0 \"Output 1\"
+            output.bindings.1 \"Output 2\"
+            input { controls [ $MAKEUP $CEIL $REL ] }
+        }"
+fi
+
 write_conf() {   # $1 = file, uses $FMT
 cat > "$1" <<CONFEOF
-# radio-eq: $MODE$LOUDNOTE (bass +$BOOST dB at $CENTRE Hz, high-pass $HPF Hz$TDESC, level ${MAKEUP} dB)
+# radio-eq: $MODE$LOUDNOTE ($ABOUT)
 # Written by ~/woodradio/tools/eq.sh - "sudo bash ~/woodradio/tools/eq.sh off" restores
 # the original (saved as $BACKUP).
 
 pcm.dmixed {
     type dmix
     ipc_key 1024
+    ipc_perm 0666          # whoever opens the speaker first, the others can still join in
     slave {
         pcm "hw:0,0"
         # a roomier buffer than the default, so a busy moment on the Pi
@@ -274,24 +378,7 @@ pcm.radio_eq {
     slave.pcm "radio_eq_out"
     path "$LIB"
     channels 2
-    plugins [
-        {
-            label highpass_iir
-            input { controls [ $HPF 2 ] }
-        }
-        {
-            label singlePara
-            input { controls [ $BOOST $CENTRE $WIDTH ] }
-        }$TREBLE$COMPSTAGE
-        {
-            label fastLookaheadLimiter
-            policy none
-            input.bindings.0 "Input 1"
-            input.bindings.1 "Input 2"
-            output.bindings.0 "Output 1"
-            output.bindings.1 "Output 2"
-            input { controls [ $MAKEUP $CEIL $REL ] }
-        }
+    plugins [$FILTERS
     ]
 }
 
@@ -318,9 +405,10 @@ CONFEOF
 if [ -n "$EQ_QUICK" ]; then
     # same audio path as now - only the EQ settings change
     FMT=S16_LE; grep -q "format S32_LE" "$CONF" 2>/dev/null && FMT=S32_LE
-    write_conf "$CONF"
-    chmod 644 "$CONF"
-    echo "EQ $MODE$LOUDNOTE: bass +$BOOST dB around $CENTRE Hz, nothing below ~$HPF Hz$TDESC, level ${MAKEUP} dB."
+    write_conf "$CONF.new"
+    chmod 644 "$CONF.new"
+    mv -f "$CONF.new" "$CONF"            # in one go, so the player never catches it half written
+    echo "EQ $MODE$LOUDNOTE: $ABOUT."
     exit 0
 fi
 PREV=$(mktemp)
@@ -346,7 +434,7 @@ if [ -z "$OKFMT" ]; then
     exit 1
 fi
 rm -f "$PREV"
-echo "EQ $MODE$LOUDNOTE: bass +$BOOST dB around $CENTRE Hz, nothing below ~$HPF Hz$TDESC, level ${MAKEUP} dB."
+echo "EQ $MODE$LOUDNOTE: $ABOUT."
 
 # Spotify needs to be playing through "default" for this to apply
 RC=${EQ_RASPOTIFY_CONF:-/etc/raspotify/conf}

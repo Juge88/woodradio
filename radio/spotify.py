@@ -1,14 +1,21 @@
 """Spotify client, the shared rate-limit hold, and radio-only playback controls."""
 
 import spotipy
-from spotipy.oauth2 import SpotifyOAuth
+from spotipy.cache_handler import CacheFileHandler
+from spotipy.oauth2 import SpotifyOAuth, SpotifyOauthError
 from spotipy.exceptions import SpotifyException
 import requests
+import calendar
 import datetime
+import json
+import os
+import re
+import secrets
 import time
 import threading
 import logging
 import subprocess
+import urllib.parse
 from config import SPOTIFY_CLIENT_ID, SPOTIFY_CLIENT_SECRET, SPOTIFY_REDIRECT_URI
 
 from radio.logs import _log_throttled
@@ -63,6 +70,55 @@ def _locked_get_access_token(*args, **kwargs):
 
 
 _spotify_auth.get_access_token = _locked_get_access_token
+
+
+class _SafeCache(CacheFileHandler):
+    """The saved sign-in, replaced in one step. spotipy writes over the file
+    where it is, every hour - pull the plug at that moment and it's half a
+    file, and the radio is signed out."""
+
+    def save_token_to_cache(self, token_info):
+        tmp = f"{self.cache_path}.new"
+        try:
+            with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+                json.dump(token_info, f)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, self.cache_path)
+        except OSError as e:
+            print(f"Couldn't save the Spotify sign-in the safe way ({e}) - writing it directly.")
+            super().save_token_to_cache(token_info)
+
+
+_spotify_auth.cache_handler = _SafeCache(cache_path=getattr(_spotify_auth.cache_handler, "cache_path", None) or ".cache")
+
+# Once Spotify turns the saved sign-in down it stays turned down until someone
+# signs in again, and Spotify asks apps not to keep trying it. So it's
+# remembered here, and only tried again every few hours in case it was a hiccup.
+REFUSED_RETRY = 6 * 3600.0
+_refused = None                 # {"ts", "token"} while Spotify won't accept the saved sign-in
+_plain_refresh = _spotify_auth.refresh_access_token
+
+
+def _refresh_unless_refused(refresh_token):
+    global _refused
+    r = _refused
+    if r and r["token"] == refresh_token and 0 <= time.time() - r["ts"] < REFUSED_RETRY:
+        raise SpotifyOauthError("error: invalid_grant, the radio needs signing in to Spotify again",
+                                error="invalid_grant", error_description="needs signing in again")
+    try:
+        fresh = _plain_refresh(refresh_token)
+    except SpotifyOauthError as e:
+        if getattr(e, "error", None) == "invalid_grant" or "invalid_grant" in str(e):
+            if not r:
+                print("Spotify has ended the radio's sign-in. Sign in again from the app: More, Spotify sign-in.")
+            _refused = {"ts": time.time(), "token": refresh_token}
+        raise
+    _refused = None
+    return fresh
+
+
+_spotify_auth.refresh_access_token = _refresh_unless_refused
 
 # A plain requests.Session (no spotipy retry adapter). With spotipy's own
 # adapter, a 429 surfaced as a generic "Max Retries" error that had thrown
@@ -288,6 +344,9 @@ def _report_spotify_error(what, exc):
     turn and tap would otherwise print its own copy of the same line."""
     if isinstance(exc, SpotifyHeldOff):
         _log_throttled("spotify-hold", f"{what} skipped: Spotify {exc.msg}.", every=120.0)
+    elif _refused:
+        state.show_toast(SIGN_IN_NOTE)          # so the knob doesn't just seem broken
+        _log_throttled("spotify-signed-out", f"{what}: {SIGN_IN_NOTE}.", every=600.0)
     else:
         print(f"{what}: {exc}")
 
@@ -911,13 +970,173 @@ def next_playlist():
 def signed_out_note(now=None):
     """Short warning for the screen when Spotify can't be used, else None."""
     now = time.time() if now is None else now
+    if _refused:
+        return SIGN_IN_NOTE
     with _health_lock:
         kind, err_ts, ok_ts = health["err_kind"], health["err_ts"], health["ok_ts"]
     if kind == "auth" and err_ts > ok_ts and now - err_ts < 1800:
-        return "Spotify needs signing in again"
+        return SIGN_IN_NOTE
     if _receiver_missing_since and now - _receiver_missing_since > 300:
         return "Spotify speaker is offline"
     return None
+
+
+# ---------------------------------------------------------------------------
+# Signing in, from the phone app (More, Spotify sign-in)
+#
+# Since the summer of 2026 Spotify ends an app's sign-in six months after it
+# was made, no matter how much the app is used. Nothing in the saved sign-in
+# says when that is, so the radio writes the date down itself.
+#
+# How it goes: the app opens Spotify's own page, he taps Agree, and Spotify
+# sends the phone to SPOTIFY_REDIRECT_URI with a one-time code on the end.
+# That page can't load (127.0.0.1 is the phone itself), but its address is all
+# the radio needs: he copies it, pastes it into the app, and it lands in
+# finish_sign_in(). No terminal.
+# ---------------------------------------------------------------------------
+SIGN_IN_NOTE = "Spotify needs signing in again"
+SIGN_IN_MONTHS = 6
+FIRST_SIGN_IN = datetime.date(2026, 9, 3)      # for a sign-in made before the radio kept the date (v81): when it was set up
+REMIND_DAYS = 14                               # start reminding this long before it runs out
+_sign_in_mark = secrets.token_urlsafe(9)       # goes out with the link and has to come back with the code
+
+
+def _months_later(d, n):
+    y, m = divmod(d.month - 1 + n, 12)
+    y, m = d.year + y, m + 1
+    return d.replace(year=y, month=m, day=min(d.day, calendar.monthrange(y, m)[1]))
+
+
+def sign_in_state(now=None):
+    """{"state": "ok" / "soon" / "out", "until": when it runs out, "days": left, "exact": is that a known date?}"""
+    now = time.time() if now is None else now
+    from radio import settings
+    ts = settings.view("settings").get("spotify_signed_in")
+    made = datetime.datetime.fromtimestamp(ts) if ts else datetime.datetime.combine(FIRST_SIGN_IN, datetime.time(12))
+    until = _months_later(made, SIGN_IN_MONTHS).timestamp()
+    has_token, _, has_refresh = (True, None, True) if _refused else _token_info_view(now)
+    out = bool(_refused) or not has_token or not has_refresh
+    days = (datetime.date.fromtimestamp(until) - datetime.date.fromtimestamp(now)).days
+    return {"state": "out" if out else "soon" if days <= REMIND_DAYS else "ok",
+            "until": until, "days": days, "exact": bool(ts)}
+
+
+_token_view = {"ts": -1e9, "v": (True, None, True)}
+
+
+def _token_info_view(now):
+    """spotify_token_info(), looked up at most every 10 s (the app asks every couple of seconds)."""
+    if not 0 <= now - _token_view["ts"] < 10:
+        _token_view.update(ts=now, v=spotify_token_info())
+    return _token_view["v"]
+
+
+def sign_in_link():
+    """Spotify's own sign-in page for this radio."""
+    return _spotify_auth.OAUTH_AUTHORIZE_URL + "?" + urllib.parse.urlencode({
+        "client_id": SPOTIFY_CLIENT_ID, "response_type": "code", "redirect_uri": SPOTIFY_REDIRECT_URI,
+        "scope": _spotify_auth.scope, "state": _sign_in_mark, "show_dialog": "true"})
+
+
+def _code_from(address):
+    """The one-time code out of whatever he pasted. ValueError says what's wrong in plain words."""
+    text = str(address or "")
+    if "code=" not in text and "%3D" in text:           # the address wrapped up inside another one
+        text = urllib.parse.unquote(text)
+
+    def part(name):
+        m = re.search(r"(?:^|[?&\s])" + name + r"=([^&#\s]+)", text)
+        return urllib.parse.unquote(m.group(1)) if m else ""
+    if part("error"):
+        raise ValueError("Spotify was told no. Tap Open Spotify again, then Agree.")
+    code = part("code")
+    if not code:
+        if "accounts.spotify.com" in text:
+            raise ValueError("That's Spotify's own page. Tap Agree on it first, then copy the address of the page that comes after.")
+        raise ValueError("That isn't the right address. The one it needs has code= in it.")
+    if part("state") not in ("", _sign_in_mark):
+        raise ValueError("That address is from an earlier try. Tap Open Spotify and copy the new one.")
+    return code
+
+
+def finish_sign_in(address):
+    """Trade the code in the pasted address for a new six-month sign-in."""
+    global _refused, _last_forced_refresh
+    code = _code_from(address)
+    try:
+        r = requests.post(_spotify_auth.OAUTH_TOKEN_URL, timeout=20, auth=(SPOTIFY_CLIENT_ID, SPOTIFY_CLIENT_SECRET),
+                          data={"grant_type": "authorization_code", "code": code, "redirect_uri": SPOTIFY_REDIRECT_URI})
+    except requests.exceptions.RequestException:
+        raise ValueError("The radio couldn't reach Spotify. Check the Wi-Fi and tap Finish again.")
+    try:
+        tok = r.json()
+    except ValueError:
+        tok = {}
+    if r.status_code != 200 or not tok.get("refresh_token") or not tok.get("access_token"):
+        print(f"Spotify sign-in from the app didn't work: {r.status_code} {tok.get('error', '')} {tok.get('error_description', '')}")
+        if tok.get("error") == "invalid_grant":
+            raise ValueError("That address was already used, or it's too old. Tap Open Spotify and copy the new one.")
+        raise ValueError("Spotify didn't accept that. Wait a minute, then tap Open Spotify and try once more.")
+    from radio import settings
+    account, who, sees_radio = _check_account(tok["access_token"])
+    usual = settings.get("spotify_account")
+    if not usual and not _refused:                       # before v81 it wasn't written down - ask while the old sign-in works
+        try:
+            usual = (sp.me() or {}).get("id")
+        except Exception:
+            usual = None
+    if usual and account and account != usual and sees_radio is not True:
+        raise ValueError(f"That's {who + chr(39) + 's' if who else 'a different'} Spotify account, and the radio plays from another one. "
+                         "Nothing changed. Sign in with the radio's account.")
+    now = time.time()
+    tok["expires_at"] = int(now) + int(tok.get("expires_in") or 3600)
+    if not tok.get("scope"):
+        tok["scope"] = _spotify_auth.scope
+    with _spotify_token_lock:
+        _spotify_auth.cache_handler.save_token_to_cache(tok)
+        _refused = None
+        _last_forced_refresh = 0.0
+    settings.put(spotify_signed_in=now, spotify_reminded=0, spotify_account=account or usual)
+    _token_view["ts"] = -1e9
+    _note_spotify_ok()
+    _request_spotify_poll(0.2)
+    print("Signed in to Spotify from the app.")
+    return {"name": who, "sees_radio": sees_radio}
+
+
+def _check_account(access_token):
+    """(account id, its name, is the radio one of its speakers?) - None where Spotify doesn't say."""
+    def ask(path):
+        try:
+            r = requests.get(sp.prefix + path, timeout=10, headers={"Authorization": f"Bearer {access_token}"})
+            return r.json() if r.status_code == 200 else None
+        except Exception:
+            return None
+    me, devices = ask("me"), ask("me/player/devices")
+    account, who = (me or {}).get("id"), (me or {}).get("display_name") or None
+    if devices is None:
+        return account, who, None
+    names = [str(d.get("name") or "").lower() for d in devices.get("devices") or []]
+    return account, who, any(SPOTIFY_RADIO_DEVICE_HINT.lower() in n for n in names)
+
+
+def sign_in_reminder(now=None):
+    """(title, message) when it's time to nudge the phone about the sign-in
+    running out, else None. Every few days, in the daytime. Whoever sends it
+    then saves settings "spotify_reminded"."""
+    now = time.time() if now is None else now
+    si = sign_in_state(now)
+    if si["state"] != "soon" or not 10 <= datetime.datetime.fromtimestamp(now).hour < 20:
+        return None
+    from radio import settings
+    gap = 7 if si["days"] < 0 else 1 if si["days"] <= 2 else 4
+    if now - float(settings.get("spotify_reminded", 0) or 0) < gap * 86400 - 3600:
+        return None
+    d = datetime.date.fromtimestamp(si["until"])
+    when = ("could run out any day now" if si["days"] < 0
+            else f"runs out {'on' if si['exact'] else 'around'} {d.strftime('%B')} {d.day}")
+    return ("Spotify sign-in runs out soon",
+            f"The radio's Spotify sign-in {when}. Renew it in the Radio app: More, Spotify sign-in. It takes a minute.")
 
 
 def play_uri(uri, name=None):

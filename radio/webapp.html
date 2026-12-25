@@ -61,6 +61,7 @@ main{max-width:560px;margin:0 auto;padding:0 16px}
 .stitle{font:400 22px/1.2 var(--display);margin:32px 2px 12px}
 .cap{font-size:14px;line-height:1.45;color:var(--ink3);margin:10px 4px 0;text-wrap:pretty}
 .s{text-wrap:pretty}
+.status .s{margin-top:4px}
 .titlebar{display:flex;align-items:center;justify-content:space-between}
 .titlebar .ptitle{margin-bottom:6px}
 
@@ -126,7 +127,7 @@ input[type=range].r::-webkit-slider-thumb{-webkit-appearance:none;width:24px;hei
 .lamp.g{background:var(--good);box-shadow:none}.lamp.w{background:var(--watch);box-shadow:none}.lamp.b{background:var(--bad);box-shadow:none}
 
 /* ---------- Playing ---------- */
-.hero{display:flex;flex-direction:column;height:calc(100svh - var(--head-h) - env(safe-area-inset-top) - var(--dock-h));min-height:450px;padding-bottom:4px}
+.hero{display:flex;flex-direction:column;height:calc(100svh - var(--head-h) - env(safe-area-inset-top) - var(--dock-h) - var(--bar-h,0px));min-height:450px;padding-bottom:4px}
 .art-wrap{flex:1 1 auto;min-height:0;position:relative;margin:4px 0 0}
 .art{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);height:100%;max-width:100%;aspect-ratio:1;border-radius:24px;
   background:#1c1c1f center/cover no-repeat;box-shadow:0 22px 60px rgba(0,0,0,.6)}
@@ -215,6 +216,14 @@ dialog.sheet[open] .sheet-in{animation:rise .22s ease-out}
 .kv .v{font-size:14.5px;text-align:right;max-width:55%}
 pre{white-space:pre-wrap;word-break:break-word;font:12px/1.4 ui-monospace,Menlo,monospace;color:var(--ink2);
   background:var(--raise);border-radius:20px;padding:14px;max-height:380px;overflow:auto;margin:12px 0 0}
+/* a job done in order: number, what to do, the control for it */
+.step{align-items:flex-start;padding:18px 16px}
+.step .num{font:400 26px/1 var(--display);width:20px;text-align:center;color:var(--ink3);flex:none}
+.step .btn,.step .field{margin-top:14px}
+.step .topic{margin-top:10px}
+.linkbtn{color:var(--ink);text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--ink3);padding:10px 0;margin:-10px 0}
+/* the one-line heads-up on the Playing page */
+.signbar{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;padding:8px 14px 8px 18px;margin:0 0 10px;border-radius:18px;background:var(--raise);font-size:14.5px;line-height:1.35;font-weight:500}
 .steps{margin:12px 0 0;padding-left:22px;color:var(--ink2);font-size:14.5px;line-height:1.7}
 .steps b{color:var(--ink);font-weight:500}
 .topic{display:inline-block;margin-top:6px;padding:6px 12px;border-radius:10px;background:var(--raise2);color:var(--ink);user-select:all;font-size:14px;line-height:1.3;overflow-wrap:anywhere}
@@ -286,6 +295,7 @@ dialog[open] .sheet-in{animation:rise .22s ease-out}
 <main>
 <!-- PLAYING -->
 <section class="page on" id="p-now">
+  <button class="signbar tl" id="signbar" onclick="appOpen('spotify')" hidden><span class="lamp" id="signbar-l"></span><span class="grow" id="signbar-t"></span><span class="chev" id="signbar-c"></span></button>
   <div class="hero">
     <div class="art-wrap"><div class="art empty" id="art"></div></div>
     <div class="title" id="t-name">Nothing playing</div>
@@ -448,6 +458,36 @@ dialog[open] .sheet-in{animation:rise .22s ease-out}
       </div>
     </div>
 
+    <div class="sub" id="m-spotify">
+      <div class="status"><span class="lamp" id="sp-lamp"></span><div><div class="status-t" id="sp-sum">Checking…</div><span class="s" id="sp-sub"></span></div></div>
+      <h2 class="stitle">Sign in again</h2>
+      <div class="group">
+        <div class="li step"><span class="num" aria-hidden="true">1</span><div class="grow"><span class="t">Open Spotify and tap Agree</span><span class="s">Use the account the radio plays from.</span>
+          <a class="btn primary wide" id="sp-open" target="_blank" rel="noopener" style="text-decoration:none">Open Spotify</a></div></div>
+        <div class="li step"><span class="num" aria-hidden="true">2</span><div class="grow"><span class="t">Copy the next page's address</span><span class="s">That page won't load, and that's normal. Tap the address at the top of the screen and copy it. It starts like this:</span>
+          <span class="topic" id="sp-like"></span></div></div>
+        <div class="li step"><span class="num" aria-hidden="true">3</span><div class="grow"><label class="t" for="sp-addr">Paste it here</label>
+          <input class="field" id="sp-addr" type="text" inputmode="url" placeholder="Paste the address" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done">
+          <button class="btn wide" id="sp-go" onclick="finishSignIn()" disabled>Finish</button></div></div>
+      </div>
+      <p class="cap">Spotify didn't open in Chrome? <button class="linkbtn" onclick="copySignLink()">Copy the link</button> and paste it there.</p>
+    </div>
+
+    <div class="sub" id="m-backup">
+      <div class="status"><span class="lamp" id="bk-lamp"></span><div><div class="status-t" id="bk-sum">Checking…</div><span class="s" id="bk-sub"></span></div></div>
+      <button class="btn primary wide" id="bk-go" style="margin-top:12px" onclick="makeBackup()">Save a backup</button>
+      <div class="group pad" id="bk-help" style="margin-top:12px" hidden>
+        <span class="t">Not in your Downloads?</span>
+        <span class="s" style="margin-top:4px">Copy the link and paste it into Chrome. If Chrome asks whether to keep the file, say yes. The link works for 20 minutes.</span>
+        <button class="btn wide" style="margin-top:14px" onclick="copyBackupLink()">Copy the link</button>
+      </div>
+      <h2 class="stitle">What it's for</h2>
+      <div class="group">
+        <div class="li"><span class="s">If the radio's memory card ever dies, this one file turns a new card back into your radio: the program, your birthdays, mixes and sounds, and the screen and Spotify setup. The steps are inside it.</span></div>
+        <div class="li"><span class="s">It has the radio's Spotify and weather keys in it, so keep it to yourself. Your Wi&#8209;Fi password isn't in there.</span></div>
+      </div>
+    </div>
+
     <div class="sub" id="m-update">
       <div class="group">
         <div class="li"><span class="lamp" id="au-lamp"></span><span class="grow"><span class="t" id="au-title">Version</span><span class="s" id="au-sub"></span></span><button class="btn sm" id="au-btn" onclick="autoAct()">Check now</button></div>
@@ -526,6 +566,8 @@ const I = {
   cake:'<path d="M4 20.5h16M5.5 20.5V13a1.5 1.5 0 0 1 1.5-1.5h10a1.5 1.5 0 0 1 1.5 1.5v7.5"/><path d="M5.5 15.5c1.5 1.2 2.7 1.2 4.2 0s2.7-1.2 4.2 0 2.7 1.2 4.2 0"/><path d="M12 11.5V8"/><path d="M12 5.8c-.8-.6-.8-1.6 0-2.8.8 1.2.8 2.2 0 2.8z"/>',
   bt:'<path d="M7 7.5l10 9-5 4.5v-18l5 4.5-10 9"/>',
   gear:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"/>',
+  key:'<circle cx="8" cy="15.5" r="4.2"/><path d="M11 12.5L19.5 4M16 7.5l3 3M13.2 10.3l2 2"/>',
+  card:'<path d="M7 3.5h7.5L19 8v11a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19V5.5a2 2 0 0 1 2-2z"/><path d="M9.5 6.5v2M12.5 6.5v2M12 11.5v5.5M9.5 14.5L12 17l2.5-2.5"/>',
   download:'<path d="M12 3.5v11M7.5 10l4.5 4.5 4.5-4.5M4 16.5v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>',
   power:'<path d="M12 3v9M6.4 6.6a8 8 0 1 0 11.2 0"/>',
   chev:'<path d="M9 6l6 6-6 6"/>',
@@ -555,7 +597,7 @@ function store(k, v){ try{ if(v===undefined) return localStorage.getItem(k); loc
 function esc(s){ return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 function mmss(s){ s = Math.max(0, Math.floor(s || 0)); return Math.floor(s/60) + ":" + String(s % 60).padStart(2, "0"); }
 function when(ts){ return new Date(ts*1000).toLocaleString([], {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"}); }
-function toast(msg){ const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("on"), 2800); }
+function toast(msg, ms){ const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("on"), ms || 2800); }
 
 let online = true, lostT = null, updating = false;
 function setOnline(v){
@@ -596,7 +638,7 @@ $("#sheet").addEventListener("click", e => { if(e.target.id === "sheet") $("#she
 async function getPin(){
   let p = store("pin");
   if(!p){
-    p = await ask({title:"Enter the PIN", text:"Updates and power controls need it.", input:{type:"password", inputmode:"numeric", placeholder:"PIN"}, ok:"Continue"});
+    p = await ask({title:"Enter the PIN", text:"Updates, backups, signing in and power need it.", input:{type:"password", inputmode:"numeric", placeholder:"PIN"}, ok:"Continue"});
     if(p) store("pin", p);
   }
   return p || "";
@@ -604,7 +646,7 @@ async function getPin(){
 async function pinned(path, body){
   const p = await getPin(); if(!p) throw new Error("The PIN is needed for that.");
   try{ return await api(path, body, {"X-Pin": p}); }
-  catch(e){ if(/PIN/i.test(e.message)){ store("pin", ""); throw new Error("Wrong PIN. Try again."); } throw e; }
+  catch(e){ if(/\bPIN\b/.test(e.message)){ store("pin", ""); throw new Error("Wrong PIN. Try again."); } throw e; }
 }
 
 // ---------- navigation
@@ -654,6 +696,7 @@ async function loadNow(){
   $("#b-play").setAttribute("aria-label", n.playing ? "Pause" : "Play");
   if(Date.now() - volBusy > 2500 && n.volume != null) setVol(n.volume, false);
   setCap(n.quiet_cap);
+  renderSignbar(n.signin);
   renderSleep(n.sleep_timer, n.asleep);
 }
 function setArt(url){
@@ -935,20 +978,116 @@ function tile(t, night){
 }
 async function setTheme(theme, night){ try{ th = await api("/api/themes", {theme, night}); loadThemes(); toast("It's on the radio now."); }catch(e){ toast(e.message); } }
 
+// ---------- Spotify sign-in (Spotify ends it every six months)
+const SIGNED_OUT = "Spotify needs signing in again";
+function day(ts, about){ return (about ? "about " : "") + new Date(ts * 1000).toLocaleDateString([], {month:"long", day:"numeric"}); }
+function signWords(si){                                  // the one line that says where it stands
+  if(si.state === "out") return SIGNED_OUT;
+  if(si.state === "ok") return `Signed in until ${day(si.until, !si.exact)}`;
+  return si.days < 0 ? "Could run out any day now" : si.days === 0 ? "Runs out today" : `Runs out ${si.exact ? "" : "around "}${day(si.until)}`;
+}
+const SIGN_LAMP = {ok:"g", soon:"w", out:"b"};
+function renderSignbar(si){
+  const show = !!si && si.state !== "ok", bar = $("#signbar");
+  if(show){
+    $("#signbar-t").textContent = si.state === "out" ? SIGNED_OUT : si.days < 0 ? "Spotify sign-in could run out any day now" : `Spotify sign-in runs out ${si.days === 0 ? "today" : (si.exact ? "" : "around ") + day(si.until)}`;
+    $("#signbar-l").className = "lamp " + SIGN_LAMP[si.state];
+  }
+  if(bar.hidden === !show && !show) return;
+  bar.hidden = !show;
+  document.documentElement.style.setProperty("--bar-h", show ? (bar.offsetHeight || 52) + 10 + "px" : "0px");
+}
+let sp = null;
+function renderSpotify(note){
+  $("#sp-lamp").className = "lamp " + SIGN_LAMP[sp.state];
+  $("#sp-sum").textContent = signWords(sp);
+  $("#sp-sub").textContent = note || (sp.state === "out" ? "The knob, skip and Mixes won't work until then. Music you start from your phone should still play."
+    : sp.state === "soon" ? "When it does, the knob, skip and Mixes stop working until you sign in again."
+    : sp.exact ? "Spotify ends it every six months. This app reminds you two weeks before."
+    : "That's a best guess, because the radio wasn't keeping track before. Sign in again and it'll know the date.");
+  $("#sp-open").href = sp.link;
+  $("#sp-like").textContent = sp.lands_on.replace(/^https?:\/\//, "") + "?code=…";
+}
+async function loadSpotify(){
+  const r = await api("/api/spotify").catch(e => (toast(e.message), null)); if(!r) return;
+  sp = r; renderSpotify();
+}
+async function copySignLink(){
+  if(!sp) return;
+  toast(await copyText(sp.link) ? "Copied. Open Chrome and paste it in the address bar." : "Couldn't copy it. Open radio.local:8080 in Chrome and sign in there.");
+}
+let signing = false;
+async function finishSignIn(){
+  const el = $("#sp-addr"), go = $("#sp-go"), v = el.value.trim();
+  if(!v || signing) return;
+  signing = true; el.blur(); go.disabled = true; go.textContent = "Signing in…";
+  try{
+    sp = await pinned("/api/spotify", {address:v});
+    el.value = "";
+    renderSpotify(sp.sees_radio === false ? "The radio isn't showing up on this Spotify account right now. If the knob doesn't work in a few minutes, sign in with the account the radio plays from." : "");
+    toast(sp.name ? `Signed in as ${sp.name}.` : "Signed in."); window.scrollTo({top:0, behavior:REDUCED ? "auto" : "smooth"}); loadNow();
+  }catch(e){ toast(e.message, 6000); }
+  signing = false; go.textContent = "Finish"; signReady();
+}
+function signReady(){ const ok = !!$("#sp-addr").value.trim(); $("#sp-go").disabled = !ok; $("#sp-go").classList.toggle("primary", ok); }
+$("#sp-addr").addEventListener("input", () => { signReady(); if(/[?&]code=/.test($("#sp-addr").value)) finishSignIn(); });   // pasted: no need to tap Finish
+$("#sp-addr").addEventListener("keydown", e => { if(e.key === "Enter") finishSignIn(); });
+
+// ---------- backup: the radio builds one file, the phone saves it
+let bk = null, bkLink = "", bkRun = 0;
+const mb = n => Math.max(1, Math.round(n / 1e6)) + " MB";
+function renderBackup(){
+  const age = bk.last ? (Date.now() / 1000 - bk.last) / 86400 : null;
+  $("#bk-lamp").className = "lamp " + (age === null ? "w" : "g");
+  $("#bk-sum").textContent = age === null ? "No backup yet" : `Last saved ${new Date(bk.last * 1000).toLocaleDateString([], {month:"long", day:"numeric", year:"numeric"})}`;
+  $("#bk-sub").textContent = age === null ? "It takes about half a minute." : "Save a new one after you change birthdays, mixes or sounds.";
+}
+async function loadBackup(){
+  $("#bk-help").hidden = true; bkRun++; bkButton();
+  bk = await api("/api/backup").catch(e => (toast(e.message), null)); if(bk) renderBackup();
+}
+function bkButton(busy){ const b = $("#bk-go"); b.disabled = !!busy; b.textContent = busy || "Save a backup"; }
+const pause = ms => new Promise(r => setTimeout(r, ms));
+async function makeBackup(){
+  const run = ++bkRun; $("#bk-help").hidden = true; let r;
+  try{ if(!await getPin()) return; bkButton("Gathering everything…"); r = await pinned("/api/backup", {}); }
+  catch(e){ bkButton(); toast(e.message, 6000); return; }
+  bkLink = location.origin + r.path;
+  // The Radio app can't always save files itself. Asked for by the radio's number instead of its name, the
+  // link may open in the phone's browser, which can. Then the plain way. Then he copies the link.
+  const ways = [];
+  if(APP && r.ip && location.hostname !== r.ip) ways.push(`http://${r.ip}:${location.port || 80}${r.path}`);
+  ways.push(bkLink);
+  for(const way of ways){
+    if(run !== bkRun) return;
+    bkButton("Sending it to your phone…"); location.href = way;
+    for(let quiet = 0; quiet < 6; quiet++){
+      await pause(1000); if(run !== bkRun) return;
+      const b = await api("/api/backup").catch(() => null); if(!b) continue;
+      if(b.saved){ bk = b; renderBackup(); bkButton(); $("#bk-help").hidden = false; toast(`Sent, ${mb(r.size)}. Look for ${r.name} in your phone's Downloads.`, 6000); loadNow(); return; }
+      if(b.sending){ quiet = -1; bkButton(`Sending… ${Math.round(100 * b.sent / r.size)}%`); }
+    }
+  }
+  bkButton(); $("#bk-help").hidden = false; toast("It's ready. Copy the link to save it from Chrome.", 5000);
+}
+async function copyBackupLink(){ toast(await copyText(bkLink) ? "Copied. Open Chrome and paste it in the address bar." : "Couldn't copy it. Open radio.local:8080 in Chrome and save it there."); }
+
 // ---------- more
 const MORE = [
   ["health","Health","How the radio and Spotify are doing",I.pulse,() => loadHealth()],
   ["birthdays","Birthdays","The party look for family birthdays",I.cake,() => loadBdays()],
   ["bt","Bluetooth","Play any app through the radio",I.bt,() => loadBt()],
   ["settings","Settings","Alerts, quiet hours, start-up volume, weather",I.gear,() => loadSettings()],
+  ["spotify","Spotify sign-in",() => nowState.signin ? signWords(nowState.signin) : "Renew it every six months",I.key,() => loadSpotify()],
+  ["backup","Backup",() => nowState.backup ? `Last saved ${day(nowState.backup)}` : "Save the whole radio to one file",I.card,() => loadBackup()],
   ["update","Updates","Version, and updates from GitHub",I.download,() => loadUpdate()],
   ["system","System","Restart, reboot or power off",I.power,() => {}],
 ];
 function buildMore(){
   $("#more-list").innerHTML = MORE.map(([id,t,s,ic]) => `<button class="li" onclick="openMore('${id}')"><span class="mi">${svg(ic)}</span>
-    <span class="grow"><span class="t">${t}</span><span class="s">${s}</span></span><span class="chev">${svg(I.chev)}</span></button>`).join("");
+    <span class="grow"><span class="t">${t}</span><span class="s">${esc(typeof s === "function" ? s() : s)}</span></span>${id === "spotify" && nowState.signin && nowState.signin.state !== "ok" ? `<span class="lamp ${SIGN_LAMP[nowState.signin.state]}"></span>` : ""}<span class="chev">${svg(I.chev)}</span></button>`).join("");
 }
-function moreHome(){ $("#more-home").hidden = false; $("#more-sub").hidden = true; }
+function moreHome(){ buildMore(); $("#more-home").hidden = false; $("#more-sub").hidden = true; bkRun++; }
 function openMore(id){
   const m = MORE.find(x => x[0] === id); if(!m) return;
   $("#more-home").hidden = true; $("#more-sub").hidden = false;
@@ -964,7 +1103,7 @@ const PLAIN = {"LINK":"Talking to Spotify", "LOGIN":"Spotify sign-in", "LIVE TES
   "RASPOTIFY":"Spotify player", "AUTO-FIX":"Auto-fix", "ERRORS":"Errors", "LAST ERROR":"Last error", "HOLD":"Spotify pause",
   "TEMP":"Temperature", "POWER":"Power supply", "CPU / MEMORY":"Workload", "CPU":"Workload", "MEMORY":"Memory", "SD CARD":"Storage",
   "WIFI":"Wi-Fi", "IP":"Network address", "INTERNET":"Internet", "CLOCK":"Clock", "UPTIME":"Running for", "RADIO APP":"Radio program",
-  "SOUND CARD":"Amp", "OUTPUT":"Sound", "MIXER":"Volume control", "RADIO VOLUME":"Volume", "CRACKLES":"Crackles", "WEATHER":"Weather"};
+  "SOUND CARD":"Amp", "OUTPUT":"Sound", "MIXER":"Volume control", "RADIO VOLUME":"Volume", "CRACKLES":"Crackles", "POP FIX":"Pop fix", "WEATHER":"Weather"};
 function plainValue(label, v){
   v = String(v ?? "");
   if(label === "WIFI"){                                   // "-58dBm" means little; say how strong it is
@@ -980,6 +1119,7 @@ async function loadHealth(){
   const h = await api("/api/health").catch(e => (toast(e.message), null)); if(!h) return;
   $("#h-sum").textContent = h.summary; $("#h-lamp").className = "lamp " + (LV[h.level] || "");
   const sec = (title, rows) => rows && rows.length ? `<h2 class="stitle">${title}</h2><div class="group">` + rows.map(r =>
+    r.label === "LOGIN" ? `<button class="li kv" onclick="openMore('spotify')"><span class="lamp ${LV[r.level] || ""}"></span><span class="grow k">${esc(PLAIN[r.label])}</span><span class="v">${plainValue(r.label, r.value)}</span><span class="chev">${svg(I.chev)}</span></button>` :
     `<div class="li kv"><span class="lamp ${LV[r.level] || ""}"></span><span class="grow k">${esc(PLAIN[r.label] || r.label)}</span><span class="v">${plainValue(r.label, r.value)}</span></div>`).join("") + "</div>" : "";
   $("#h-rows").innerHTML = sec("Spotify", h.spotify) + sec("The radio", h.pi) + sec("Audio", h.audio);
   const f = await api("/api/freezes").catch(() => null);
@@ -1231,7 +1371,7 @@ function measure(){
 // ---------- start
 $("#b-prev").innerHTML = FILL.prev; $("#b-next").innerHTML = FILL.next; $("#b-play").innerHTML = FILL.play;
 $("#b-vdown").innerHTML = svg(I.minus); $("#b-vup").innerHTML = svg(I.plus); $("#vspk").innerHTML = FILL.spk;
-$("#b-back").innerHTML = svg(I.back); $("#a-more-ic").innerHTML = svg(I.chev); $("#u-pick-ic").innerHTML = svg(I.file);
+$("#b-back").innerHTML = svg(I.back); $("#signbar-c").innerHTML = svg(I.chev); $("#a-more-ic").innerHTML = svg(I.chev); $("#u-pick-ic").innerHTML = svg(I.file);
 buildNav(); buildMore(); buildFaders(); buildBdayForm();
 measure(); if(window.ResizeObserver) new ResizeObserver(measure).observe($("#dock")); window.addEventListener("resize", measure);
 const plate = $("#plate");
