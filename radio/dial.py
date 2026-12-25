@@ -73,6 +73,11 @@ NAME_GLOW = ((1.2, 0.274), (3.5, 0.113), (9.0, 0.094))  # and the light round it
 NAME_GLOW_LIGHT, NAME_GLOW_TINT = 3.35, (1.0, 0.953, 0.786)
 
 CARD_RED = 248                 # how red the card is at its brightest (see _for_the_glass)
+# How warm the light on the card is by day: how much of its red, green and blue
+# gets through. The rest of the radio is warmed by the screen's red being turned
+# up (display.PANEL_RED_GAIN), but a card this light has no red left to turn up,
+# so by day the warmth has to come from holding back some green and blue instead.
+DAY_LIGHT = (1.0, 0.78, 0.60)
 
 DIGITS = "0123456789:"
 DAY_CELL, DAY_HOME = (120, 150), (20, 10)               # a digit's tile, and where its drawing origin sits in it
@@ -133,12 +138,23 @@ def _for_the_glass(im):
     """By day the card is so light that the screen's red is already turned up all
     the way (display.PANEL_RED_GAIN), so a soft shadow on it would lose its
     green and blue but none of its red - and come out pink. Bringing the red
-    down to just where the screen tops out leaves the card exactly the colour it
-    was, and lets its shadows and grey ink darken evenly."""
-    k = _red_share()
-    red = [int(round(v * k)) for v in range(256)]
-    same = list(range(256))
-    return im.point(red + same * (len(im.getbands()) - 1))
+    down to just where the screen tops out leaves the card's red exactly as it
+    was, and lets its shadows and grey ink darken evenly. The day's warm light
+    (DAY_LIGHT) falls on everything here too."""
+    red, green, blue = _day_levels()
+    return im.point(red + green + blue + (list(range(256)) if len(im.getbands()) == 4 else []))
+
+
+def _day_levels():
+    """What each level of red, green and blue is sent as, by day."""
+    if "day levels" not in _parts:
+        out = []
+        for share, most in zip(DAY_LIGHT, (_red_share(), 1.0, 1.0)):
+            v = _linear(np.arange(256) / 255.0) * share
+            v = np.where(v <= 0.0031308, 12.92 * v, 1.055 * np.power(v, 1 / 2.4) - 0.055)
+            out.append([int(round(255 * x * most)) for x in v])
+        _parts["day levels"] = out
+    return _parts["day levels"]
 
 
 def _load():
@@ -203,8 +219,7 @@ def _set_name():
     unlit = share(ImageChops.subtract(fine, moved(fine, -edge, -edge * 1.5)))
     red = np.array(NAME_ENAMEL, dtype=np.float64)
     enamel = np.clip(red * (1 - dark_side * unlit) + (255 - red) * light_side * lit, 0, 255)
-    enamel[..., 0] *= _red_share()
-    enamel = Image.fromarray(np.round(enamel).astype(np.uint8))
+    enamel = _for_the_glass(Image.fromarray(np.round(enamel).astype(np.uint8)))
     p["day"].paste(enamel, at, letters)
     # night: its glow on the card, then the lettering, lit from behind
     glow = sum(np.asarray(letters.filter(ImageFilter.GaussianBlur(r)), dtype=np.float64) * k for r, k in NAME_GLOW) / 255.0
@@ -254,7 +269,7 @@ def _lamp(colour):
 
 def for_the_glass_colour(colour):
     """A colour for the day's face, as it has to be sent (see _for_the_glass)."""
-    return (int(round(colour[0] * _red_share())),) + tuple(colour[1:])
+    return tuple(level[v] for level, v in zip(_day_levels(), colour))
 
 
 def _trim(light):
