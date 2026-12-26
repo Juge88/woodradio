@@ -128,6 +128,11 @@ input[type=range].r::-webkit-slider-thumb{-webkit-appearance:none;width:24px;hei
 
 /* ---------- Playing ---------- */
 .hero{display:flex;flex-direction:column;height:calc(100svh - var(--head-h) - env(safe-area-inset-top) - var(--dock-h) - var(--bar-h,0px));min-height:450px;padding-bottom:4px}
+/* the Playing page is exactly one screen: whatever else shows, the cover gives up the room, and nothing slides */
+body.now{display:flex;flex-direction:column;padding-bottom:var(--dock-h)}
+body.now main{flex:1 1 auto;display:flex;flex-direction:column;width:100%}
+body.now #p-now{flex:1 1 auto;display:flex;flex-direction:column}
+body.now .hero{flex:1 1 auto;height:auto}
 .art-wrap{flex:1 1 auto;min-height:0;position:relative;margin:4px 0 0}
 .art{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);height:100%;max-width:100%;aspect-ratio:1;border-radius:24px;
   background:#1c1c1f center/cover no-repeat;box-shadow:0 22px 60px rgba(0,0,0,.6)}
@@ -660,6 +665,7 @@ function go(p){
   page = p; store("page", p);
   $$(".page").forEach(s => s.classList.toggle("on", s.id === "p-" + p));
   $$("#nav button").forEach(b => { const on = b.dataset.p === p; b.classList.toggle("on", on); if(on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
+  document.body.classList.toggle("now", p === "now");
   document.body.classList.toggle("ambient", p === "now" && !!artUrl);
   if(p === "sound") loadEq();
   if(p === "mixes" || p === "now") loadMixes();
