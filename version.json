@@ -1,7 +1,7 @@
 {
-  "version": 83,
-  "url": "https://raw.githubusercontent.com/Juge88/woodradio/updates/woodradio-update-v83.tar.gz",
-  "md5": "c636409b599bb41e5a27e4f5eae80aeb",
-  "size": 33020191,
-  "notes": "The plain face is a little warmer by day."
+  "version": 84,
+  "url": "https://raw.githubusercontent.com/Juge88/woodradio/updates/woodradio-update-v84.tar.gz",
+  "md5": "bf52fe520857a67f9be2f85b45cdd630",
+  "size": 33020272,
+  "notes": "The app's Playing page fits the screen and no longer slides."
 }
