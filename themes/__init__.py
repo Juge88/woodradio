@@ -91,7 +91,7 @@ def preview_should_yield(override, since, now):
         return False
     from radio import nhl
     g = nhl.theme_game(now)
-    return g is not None and since < g["start_ts"] - nhl.THEME_LEAD
+    return g is not None and since < nhl.puck_drop(g) - nhl.THEME_LEAD
 
 
 def create_decor():

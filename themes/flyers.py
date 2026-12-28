@@ -18,8 +18,8 @@ the clock on it, kept short so nearly all of the ice shows. (Until December
           men on. The skating in between is made up. If the NHL's play list
           stops coming the whole thing's made up, except the goals. Home side
           in its own colour, visitors in white.
-  Board   the date line becomes the game: "4:00 PM - VS BOS", then the live
-          score and period, "INT 12:34" counting down the intermission, then
+  Board   the date line becomes the game: "4:08 PM - VS BOS" (when the puck
+          really drops, not the listed time), then the live score and period, "INT 12:34" counting down the intermission, then
           the final. The panel over the clock has the shots and the time left
           in the period (PP or PK with it when somebody's in the box).
   Goal    held back by the goal delay (Settings in the app, 30 s to start) so
@@ -179,8 +179,13 @@ def _period_text(g):
     return text
 
 
-def _time_text(start_local):
-    return start_local.strftime("%I:%M %p").lstrip("0")
+def _drop_at(g):
+    """When the puck should drop on the TV: a while after the listed time (radio/nhl.py), and the TV's delay."""
+    return nhl.puck_drop(g) + _goal_delay(time.time())
+
+
+def _drop_time(g):
+    return datetime.datetime.fromtimestamp(nhl.puck_drop(g) + 30).strftime("%I:%M %p").lstrip("0")          # (to the nearest minute)
 
 
 def date_line():
@@ -197,7 +202,7 @@ def date_line():
             ng = nhl.next_game(now)
             if ng is not None:
                 vs = ("VS " if ng.get("home") else "AT ") + (ng.get("opponent") or "?")
-                return (ng["start_local"].strftime("%a ").upper() + _time_text(ng["start_local"]), vs)
+                return (ng["start_local"].strftime("%a ").upper() + _drop_time(ng), vs)
         return None
     known = g.get("us") is not None and g.get("them") is not None
     if known and now < _goal_until:
@@ -215,7 +220,7 @@ def date_line():
             # frozen score and period as if they were live
             return (_score(g), "NO UPDATE")
         return (_score(g), _period_text(g) or "LIVE")
-    return (_time_text(g["start_local"]), ("VS " if g.get("home") else "AT ") + (g.get("opponent") or "?"))
+    return (_drop_time(g), ("VS " if g.get("home") else "AT ") + (g.get("opponent") or "?"))
 
 
 def _hardly_anybody_in():
@@ -229,7 +234,7 @@ def _hardly_anybody_in():
         return bool(_theme_forced(NAME))                     # the knob's preview starts with the doors opening
     if g.get("state") in nhl.FINAL_STATES:
         return now > (g.get("updated") or g["start_ts"] + nhl.GAME_LASTS) + CLEAN_FROM * 60
-    return g.get("state") not in nhl.LIVE_STATES and now < g["start_ts"] + FLOOD * 60
+    return g.get("state") not in nhl.LIVE_STATES and now < _drop_at(g) + FLOOD * 60
 
 
 def scene_key():
@@ -604,7 +609,7 @@ def _panel_text(g, now):
         if now - (g.get("updated") or now) > SCORE_STALE:
             return "", ""
         return shots, _clock_left(g, now) or ("SHOOTOUT" if g.get("period_type") == "SO" else "")
-    left = int(g["start_ts"] - now)
+    left = int(_drop_at(g) - now)
     if left <= 0:
         return "PUCK DROP", ""
     return "PUCK DROP", ("%d:%02d:%02d" % (left // 3600, left // 60 % 60, left % 60) if left >= 3600 else "%d:%02d" % (left // 60, left % 60))
@@ -619,8 +624,8 @@ TOP = 200                      # the first row anything on the ice reaches
 # ---------------------------------------------------------------------------
 # The evening, from the doors opening to the lights-out
 # ---------------------------------------------------------------------------
-# Before it, in minutes from the scheduled start (the puck usually drops seven or eight after that)
-DOORS, SKATE, FLOOD, READY, INTRO = -60, -30, -14, -3, 2
+# Before it, in minutes from when the puck should drop
+DOORS, SKATE, FLOOD, READY, INTRO = -60, -36, -19, -8, -5.5
 INTRO_SECONDS, ANTHEM_SECONDS = 40.0, 150.0
 # After it, in minutes from the final horn
 FULL_UNTIL, CLEAN_FROM, CLEAN_TO, GONE_BY = 3, 14, 26, 28
@@ -644,8 +649,8 @@ PREVIEW_GOAL = 28.0            # seconds into the preview's play
 
 
 def _filling(minutes):
-    """How full it is this many minutes from the start (minus: before it)."""
-    return max(0.0, min(1.0, (minutes - DOORS) / float(-DOORS))) ** 1.7
+    """How full it is this many minutes from the puck dropping (minus: before it)."""
+    return max(0.0, min(1.0, (minutes - DOORS) / float(INTRO - DOORS))) ** 1.7
 
 
 def _emptying(minutes, won):
@@ -909,7 +914,7 @@ class Decor:
             if left is not None:
                 return Evening("break", 1.0 - left / max(INTERMISSION_SECONDS, left), text)
             return Evening("play", None, text)
-        m = (now - g["start_ts"]) / 60.0
+        m = (now - _drop_at(g)) / 60.0
         crowd = _filling(m)
         if m < SKATE:
             return Evening("doors", None, text, crowd)

@@ -79,6 +79,7 @@ _games = ()              # tuple of parsed games (dicts), season schedule order
 _live = {}               # game id -> latest live fields for that game
 _logo = None             # PIL RGBA image once downloaded
 _plays = {}              # game id -> (when it was read, (Play, ...)): the NHL's play list, in order
+_drops = None            # kind of game -> how long after the listed time the puck really dropped, lately (seconds)
 _stars = {}              # game id -> ((which star, name, 0 us / 1 them, a goalie or not), ...)
 _clocks = {}             # game id -> ((when it was read, period, seconds left, running), ...): the game clock, lately
 
@@ -126,6 +127,7 @@ def _parse_game(g):
         "start_ts": start_utc.timestamp(),
         "start_local": start_local,
         "home": we_are_home,
+        "national": any(isinstance(b, dict) and b.get("market") == "N" and b.get("countryCode") == "US" for b in g.get("tvBroadcasts") or ()),
         "opponent": them.get("abbrev"),
         "opponent_name": (them.get("commonName") or {}).get("default"),
         "state": g.get("gameState"),
@@ -341,6 +343,58 @@ def next_game(now=None):
     return None
 
 
+# The NHL only lists when the broadcast starts. The puck drops a while after that, and how long
+# depends on whose broadcast it is - so the radio notes it down at every game it sees start.
+DROP_AFTER = {"local": 8 * 60, "national": 12 * 60, "playoffs": 20 * 60}      # to begin with
+DROPS_FILE = os.path.join(CACHE_DIR, "nhl_puck_drops.json")
+DROPS_KEPT = 7
+
+
+def _drop_kind(g):
+    return "playoffs" if g.get("game_type") == 3 else "national" if g.get("national") else "local"
+
+
+def _load_drops():
+    global _drops
+    if _drops is None:
+        try:
+            with open(DROPS_FILE) as f:
+                _drops = {k: [float(s) for s in v][-DROPS_KEPT:] for k, v in json.load(f).items() if k in DROP_AFTER}
+        except (OSError, ValueError, TypeError, AttributeError):
+            _drops = {}
+    return _drops
+
+
+def puck_drop(g):
+    """When the puck should really drop in this game (the listed time is when the broadcast starts)."""
+    kind = _drop_kind(g)
+    seen = _load_drops().get(kind) or []
+    usual = sorted(seen + [DROP_AFTER[kind]] * (len(seen) < 3))          # the middle one of the last few
+    return g["start_ts"] + (usual[(len(usual) - 1) // 2] + usual[len(usual) // 2]) / 2.0
+
+
+def _note_drop(g, live):
+    """The clock's just started: how long after the listed time was that?"""
+    global _drops
+    left = _clock_seconds(live.get("clock"))
+    if live.get("period") != 1 or not live.get("clock_running") or left is None or not 1120 <= left < 1200 or g["id"] in _dropped:
+        return
+    late = live["updated"] - (1200 - left) - g["start_ts"]
+    _dropped.add(g["id"])
+    if not 0 <= late <= 3600:
+        return
+    new = dict(_load_drops())
+    new[_drop_kind(g)] = (new.get(_drop_kind(g)) or [])[-(DROPS_KEPT - 1):] + [round(late)]
+    _drops = new
+    print(f"NHL: the puck dropped {late / 60:.0f} minutes after the listed time.")
+
+    def write(path):
+        with open(path, "w") as f:
+            json.dump(new, f)
+    _save(DROPS_FILE, write)
+
+
+_dropped = set()           # games it's been noted for
 THEME_LEAD = 3600          # the game-day look comes on this long before puck drop
 THEME_TAIL = 2.5 * 3600    # ...and stays this long after the final horn - but not past midnight,
 THEME_TAIL_LATE = 1800     # unless the horn went about then: it always gets this long
@@ -363,7 +417,7 @@ def theme_game(now=None):
     today = datetime.datetime.fromtimestamp(now).date()
     for day in (today, today - datetime.timedelta(days=1)):
         g = game_on(day)
-        if g is None or now < g["start_ts"] - THEME_LEAD:
+        if g is None or now < puck_drop(g) - THEME_LEAD:
             continue
         state = g.get("state")
         if state in LIVE_STATES and now - (g.get("updated") or 0) < LIVE_STALE:
@@ -561,6 +615,7 @@ def _refresh_live(g):
     _nhl_live_ok[g["id"]] = live["updated"]
     if live["state"] in LIVE_STATES and not live["intermission"]:
         _note_clock(g["id"], live["updated"], live["period"], _clock_seconds(live["clock"]), live["clock_running"])
+        _note_drop(g, live)
     _publish_live(g, live)
     return True
 
