@@ -2,13 +2,15 @@
 
 On a game day - from an hour before puck drop until midnight (or half an
 hour after the final horn, if the game runs past midnight) - the face is the
-Flyers' building: two bowls of orange with the suites between them, the Cup and
-retired-number banners in the rafters, and the big center-hung scoreboard with
-the clock on it. (Until December 2026 it was the Philadelphia skyline.)
+Flyers' building, drawn against photos of it: two bowls of orange with the
+suites and the ribbon boards between them, the Cup and retired-number banners in
+the rafters, and the big center-hung scoreboard with the clock on it, kept short
+so nearly all of the ice shows. (Until December 2026 it was the skyline.)
 
   Ice     two little teams skate on it (radio/rink.py): warm-ups before the
           game, hockey while it's being played, the Flyers round center ice
           after a win. Home side in its own colour, visitors in white.
+  Flames  off the scoreboard for a few seconds as the game starts.
   Board   the date line becomes the game: "4:00 PM - VS BOS", then the live
           score and period, "INT 12:34" counting down the intermission, then
           the final. The panel over the clock has the time left in the period
@@ -20,8 +22,9 @@ the clock on it. (Until December 2026 it was the Philadelphia skyline.)
           seconds, the crowd's up, and the line says GOAL!
   Break   the resurfacer laps the ice, outside in, leaving it shining. It starts
           when the period ends and pulls off as the puck drops.
-  Logo    the real team logo (radio/nhl.py downloads it once), painted at
-          center ice and on the resurfacer. Nothing's there until it has.
+  Logo    the real team logo (radio/nhl.py downloads it once): the two at
+          center ice, one each side of the red line, and on the resurfacer.
+          Nothing's there until it has.
   After   (off by default - set AFTERGLOW = True) the morning after a win, the
           look and the final score stay up until noon.
 
@@ -217,8 +220,9 @@ def scene_key():
 # ---------------------------------------------------------------------------
 # The arena (2x layer, like every theme's scene)
 # ---------------------------------------------------------------------------
-CENTER_LOGO_FEET = 27.0        # how wide the logo's painted at center ice
-CENTER_LOGO_INK = 0.80
+CENTER_LOGO_FEET = 15.0        # how long each of the two logos at center ice is
+CENTER_LOGO_AWAY = 7.6         # and how far its middle is from the red line
+CENTER_LOGO_INK = 0.88
 
 
 def _fit(img, box_w, box_h):
@@ -240,18 +244,21 @@ def _warm(im, night):
     return Image.merge("RGBA", (*rgb.split(), a)).filter(ImageFilter.GaussianBlur(0.6))
 
 
-def _paint_center_ice(pic, logo):
-    """The team logo painted at center ice, lying flat, under the surface."""
-    x0, y0, _ = rink.spot(-CENTER_LOGO_FEET / 2, 0)
-    x1 = rink.spot(CENTER_LOGO_FEET / 2, 0)[0]
+def _paint_logos(pic, logo):
+    """The team logo at center ice, the way the building has it: two of them, one each side
+    of the red line and each the right way up from its own end, so from this seat they're
+    lying on their sides."""
     im = _warm(_fit(logo, 400, 400), True)
-    im = im.crop(im.getbbox() or (0, 0, im.width, im.height))
-    w = (x1 - x0) * 2
-    deep = CENTER_LOGO_FEET * im.height / im.width
+    im = im.crop(im.getchannel("A").getbbox() or (0, 0, im.width, im.height))      # the file has clear margins
+    deep, wide = CENTER_LOGO_FEET, CENTER_LOGO_FEET * im.height / im.width
     top, bottom = rink.spot(0, deep / 2)[1], rink.spot(0, -deep / 2)[1]
-    flat = im.resize((max(1, int(w)), max(1, int((bottom - top) * 2))), Image.LANCZOS)
-    flat.putalpha(flat.getchannel("A").point(lambda v: int(v * CENTER_LOGO_INK)))
-    pic.paste(flat, (int(480 - flat.width / 2), int(top * 2)), flat)
+    for side in (-1, 1):
+        x0, _, _ = rink.spot(side * CENTER_LOGO_AWAY - wide / 2, 0)
+        x1, _, _ = rink.spot(side * CENTER_LOGO_AWAY + wide / 2, 0)
+        flat = im.transpose(Image.ROTATE_90 if side > 0 else Image.ROTATE_270)
+        flat = flat.resize((max(1, round((x1 - x0) * 2)), max(1, round((bottom - top) * 2))), Image.LANCZOS)
+        flat.putalpha(flat.getchannel("A").point(lambda v: int(v * CENTER_LOGO_INK)))
+        pic.paste(flat, (round(x0 * 2), round(top * 2)), flat)
 
 
 def _picture(name):
@@ -262,9 +269,9 @@ def _picture(name):
     logo = nhl.team_logo()
     if logo is not None:
         try:
-            _paint_center_ice(pic, logo)
+            _paint_logos(pic, logo)
         except Exception as e:
-            print(f"Couldn't paint the logo at center ice: {e}")
+            print(f"Couldn't paint the logos: {e}")
     return pic
 
 
@@ -283,7 +290,7 @@ GOAL_FADE_IN = 0.35
 GOAL_FADE_OUT = 1.6
 JUMP_EVERY = 0.24          # how fast the crowd's up and down
 # the scoreboard hangs in front of everything on the ice behind it
-BOARD = [[(96, 62), (113, 55), (367, 55), (384, 62), (384, 207), (367, 221), (113, 221), (96, 207)],
+BOARD = [[(96, 62), (113, 55), (367, 55), (384, 62), (384, 203), (367, 214), (113, 214), (96, 203)],
          [(131, 29), (349, 29), (349, 57), (131, 57)]]
 _wave_cache = {}
 
@@ -370,6 +377,59 @@ def _goal_light(now, level):
     if q < 1.0:
         layer = ImageChops.multiply(layer, Image.new("RGB", layer.size, (int(255 * q),) * 3))
     return layer
+
+
+# ---------------------------------------------------------------------------
+# Flames off the bottom corners of the scoreboard as the game starts, the way
+# they bring the team out in the building
+# ---------------------------------------------------------------------------
+FLAME_BURSTS = ((0.0, 0.8), (1.0, 0.8), (2.0, 1.2))        # when each one goes up, and how long it's there
+FLAME_STEPS, FLAME_W, FLAME_H = 8, 84, 98
+FLAME_AT = (30, 113)                                       # where the left one's picture goes
+FLAME_JETS = ((72.5, 0.12), (68.5, 0.56))                  # where across it each jet comes out, and its lean
+
+
+def _flame_picture(i, right):
+    """Step i of a burst: light to add to the screen, black where there isn't any."""
+    key = ("flame", i, right)
+    if key not in _wave_cache:
+        if right:
+            _wave_cache[key] = _flame_picture(i, False).transpose(Image.FLIP_LEFT_RIGHT)
+            return _wave_cache[key]
+        k, p, rng = 3, (i + 0.5) / FLAME_STEPS, np.random.RandomState(20 + i)
+        reach = math.sin(min(1.0, p * 2.4) * math.pi / 2)
+        gone = max(0.0, (p - 0.5) / 0.5)                    # then it's cut off at the bottom and what's left floats up
+        im = Image.new("RGB", (FLAME_W * k, FLAME_H * k), 0)
+        d = ImageDraw.Draw(im)
+        blobs = []
+        for x, lean in FLAME_JETS:
+            for j in range(18):
+                t = j / 17.0
+                if t < gone * 0.8:
+                    continue
+                up = (t * 62 + gone * 12) * reach
+                r = (2.0 + 8.5 * math.sin(min(1.0, t * 1.15) * math.pi) ** 0.7) * (0.55 + 0.45 * reach) * (1 - 0.45 * gone)
+                blobs.append((x - math.sin(lean) * up + rng.uniform(-2.6, 2.6) * t, FLAME_H - 6 - math.cos(lean) * up + rng.uniform(-2, 2) * t, r * rng.uniform(0.82, 1.15), t))
+        for size, colour in ((1.25, (204, 54, 8)), (0.92, (255, 124, 30)), (0.5, (255, 204, 180))):
+            for x, y, r, t in blobs:
+                if size > 0.6 or t < 0.8:
+                    d.ellipse([(x - r * size) * k, (y - r * size) * k, (x + r * size) * k, (y + r * size) * k], fill=colour)
+        im = im.filter(ImageFilter.GaussianBlur(1.3 * k)).reduce(k)
+        halo = Image.new("RGB", (FLAME_W // 4, FLAME_H // 4), 0)
+        ImageDraw.Draw(halo).ellipse([5, 5, FLAME_W // 4 - 6, FLAME_H // 4 - 4], fill=tuple(int(v * reach * (1 - 0.7 * gone)) for v in (120, 46, 10)))
+        halo = halo.filter(ImageFilter.GaussianBlur(3)).resize(im.size, Image.BICUBIC)
+        _wave_cache[key] = ImageChops.multiply(ImageChops.add(im, halo), Image.new("RGB", im.size, (int(255 * (1 - 0.35 * gone)),) * 3))
+    return _wave_cache[key]
+
+
+def _draw_flames(frame, age):
+    for start, secs in FLAME_BURSTS:
+        if 0 <= age - start < secs:
+            i = min(FLAME_STEPS - 1, int((age - start) / secs * FLAME_STEPS))
+            for right in (False, True):
+                x, y = WIDTH - FLAME_AT[0] - FLAME_W if right else FLAME_AT[0], FLAME_AT[1]
+                box = (x, y, x + FLAME_W, y + FLAME_H)
+                frame.paste(ImageChops.add(frame.crop(box), _flame_picture(i, right)), box)
 
 
 # ---------------------------------------------------------------------------
@@ -559,6 +619,9 @@ class Ice:
             for i in range(WAVE_PHASES):
                 _wave_layer(i)
                 time.sleep(0.02)
+            for i in range(FLAME_STEPS):
+                _flame_picture(i, True)
+                time.sleep(0.02)
             self.ready = True
         except Exception:
             print(f"Couldn't get the ice ready:\n{traceback.format_exc(limit=4)}")
@@ -662,6 +725,7 @@ class Decor:
         self.last = 0.0                 # when the ice was last drawn
         self.preview_t0 = None
         self.break_over = None          # when the last intermission finished (the fresh ice fades)
+        self.flames_at = None           # when the flames went up
         self.scene = None
 
     def busy(self):
@@ -741,12 +805,16 @@ class Decor:
         if self.scene != scene_was:
             if self.scene == "play" and scene_was not in (None, "play"):
                 game.reset()
+            if self.scene == "play" and scene_was == "warm" and (self.preview_t0 is not None or (g or {}).get("state") in nhl.LIVE_STATES):
+                self.flames_at = now
             if scene_was == "break":
                 self.break_over = now
         lit = now < _goal_until
         light = _goal_light(now, _goal_envelope(_goal_until - now, _goal_total)) if lit else None
         if self.ice.get_ready():
             self.ice.draw(frame, lambda pic: self._paint(pic, now, step, through, lit), light, lit and int(now / JUMP_EVERY) % 2 == 0)
+            if self.flames_at is not None and 0 <= now - self.flames_at < FLAME_BURSTS[-1][0] + FLAME_BURSTS[-1][1]:
+                _draw_flames(frame, now - self.flames_at)
         self._panel(frame, now, text, lit)
         self.gust.maybe_start(now)
         self.gust.draw(frame, night_mode, now)
