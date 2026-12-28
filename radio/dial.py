@@ -52,7 +52,10 @@ CARD = (240, 230, 205)
 LIT = (255, 222, 178)          # lettering lit from behind
 LIT_LEVEL = 1.25
 LIT_TICK, LIT_LABEL, LIT_DATE = 0.62, 0.85, 0.80        # how brightly each is lit
-GLOW = ((1.5, 0.16), (4.0, 0.09), (11.0, 0.045))        # the light round it: (how far, how strong)
+# How much of the light round everything lit at night is kept (1 is all of what
+# the parts were made with). The lettering itself stays just as bright.
+NIGHT_GLOW = 0.72
+GLOW = tuple((far, strong * NIGHT_GLOW) for far, strong in ((1.5, 0.16), (4.0, 0.09), (11.0, 0.045)))   # the light round it
 GLOW_TINT = (1.0, 0.74, 0.42)
 COLOUR_GLOW = (1.0, 0.92, 0.80)                         # (a coloured lamp's glow keeps its colour)
 STRIP_GLOW = 2.4               # the two nearer glows as one, for the scale (it's redrawn the most)
@@ -70,7 +73,7 @@ NAME_EDGE = (0.36, 0.39, 0.15)                          # the enamel's rounded e
 NAME_FULL = 1.12               # (the file's black isn't quite solid)
 NAME_LAMP = (251, 244, 222)    # at night: the lettering itself,
 NAME_GLOW = ((1.2, 0.274), (3.5, 0.113), (9.0, 0.094))  # and the light round it: (how far, how strong)
-NAME_GLOW_LIGHT, NAME_GLOW_TINT = 3.35, (1.0, 0.953, 0.786)
+NAME_GLOW_LIGHT, NAME_GLOW_TINT = 3.35 * NIGHT_GLOW, (1.0, 0.953, 0.786)
 
 CARD_RED = 248                 # how red the card is at its brightest (see _for_the_glass)
 # How warm the light on the card is by day: how much of its red, green and blue
@@ -82,6 +85,7 @@ DAY_LIGHT = (1.0, 0.82, 0.67)
 DIGITS = "0123456789:"
 DAY_CELL, DAY_HOME = (120, 150), (20, 10)               # a digit's tile, and where its drawing origin sits in it
 NIGHT_CELL, NIGHT_HOME = (210, 200), (70, 34)
+DIGIT_EDGE = (100, 205)        # a lit digit's green: only glow below the first, only the digit itself above the second
 CORNER = (364, 0)              # the ON AIR corner's own pictures go here
 NEEDLE_AT = (150, 204)
 PLATE_WIDTHS = tuple(range(140, 461, 40))               # the notes' plates (radio/dialpops.py)
@@ -177,7 +181,7 @@ def _load():
                           for i, c in enumerate(DIGITS)}
     sheet = np.asarray(open_part("digits_night.png", "RGB"), dtype=np.uint32)
     cw, ch = NIGHT_CELL
-    p["night", "digits"] = {c: _trim(sheet[(i // 4) * ch:(i // 4) * ch + ch, (i % 4) * cw:(i % 4) * cw + cw] ** 2)
+    p["night", "digits"] = {c: _trim(_less_glow(sheet[(i // 4) * ch:(i // 4) * ch + ch, (i % 4) * cw:(i % 4) * cw + cw]))
                             for i, c in enumerate(DIGITS)}
     p["root"] = np.sqrt(np.arange(65026)).round().astype(np.uint8)       # square -> brightness again
     p["lit"], p["halo"] = _lamp(LIT)
@@ -270,6 +274,15 @@ def _lamp(colour):
 def for_the_glass_colour(colour):
     """A colour for the day's face, as it has to be sent (see _for_the_glass)."""
     return tuple(level[v] for level, v in zip(_day_levels(), colour))
+
+
+def _less_glow(tile):
+    """A lit digit's light (squares), with the glow round it brought down to
+    NIGHT_GLOW and the digit itself left alone."""
+    a, b = DIGIT_EDGE
+    t = np.clip((tile[..., 1:2].astype(np.float64) - a) / (b - a), 0, 1)
+    keep = NIGHT_GLOW + (1 - NIGHT_GLOW) * t * t * (3 - 2 * t)
+    return np.round(tile.astype(np.float64) ** 2 * keep).astype(np.uint32)
 
 
 def _trim(light):
