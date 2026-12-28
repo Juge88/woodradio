@@ -16,7 +16,7 @@ Animations (Decor):
 
 The pointer is a long-stemmed red rose.
 
-Shows from two weeks before February 14 through three days after.
+Shows from two weeks before February 14 through two days after.
 """
 
 import math
@@ -33,7 +33,7 @@ from themes.base import _in_date_window, _theme_forced
 S = SCALE
 _rng = random.Random()      # the animations' own dice, so they don't shift anyone else's
 ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "valentines_assets")
-VALENTINE_MODE = "auto"   # "auto" (Feb 14, 2wk before/3d after) | "on" | "off"
+VALENTINE_MODE = "auto"   # "auto" (Feb 14, 2wk before/2d after) | "on" | "off"
 
 # How often each animation comes around (seconds, picked at random between the two).
 # When the theme first shows up - at boot, on wake, or flipped to with the knob - the
@@ -61,7 +61,7 @@ def valentine_active():
         return True
     if VALENTINE_MODE == "off":
         return False
-    return _in_date_window(2, 14, days_before=14, days_after=3)
+    return _in_date_window(2, 14, days_before=14, days_after=2)
 
 
 # ---------------------------------------------------------------------------

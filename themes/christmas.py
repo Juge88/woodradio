@@ -34,7 +34,7 @@ from themes.drawkit import Pen
 # value lands somewhere new every frame and defeats the dirty-row diffing.
 # ======================================================================
 
-HOLIDAY_MODE = "auto"   # "auto" (Black Friday through December) | "on" (force) | "off"
+HOLIDAY_MODE = "auto"   # "auto" (Black Friday through 2 days after Christmas) | "on" (force) | "off"
 
 # How often each animation comes around (seconds, picked at random between the two).
 # When the theme first shows up - at boot, on wake, or flipped to with the knob - the
@@ -83,6 +83,9 @@ def holiday_active():
     return in_season(datetime.date.today())
 
 
+DAYS_AFTER = 2          # how long it stays up once Christmas is over
+
+
 def black_friday(year):
     """The day after Thanksgiving (the fourth Thursday of November) - when
     the tree goes up, so that's when Christmas starts."""
@@ -91,8 +94,8 @@ def black_friday(year):
 
 
 def in_season(today):
-    """Black Friday through the end of December."""
-    return today.month == 12 or (today.month == 11 and today >= black_friday(today.year))
+    """Black Friday through two days after Christmas (DAYS_AFTER)."""
+    return black_friday(today.year) <= today <= datetime.date(today.year, 12, 25) + datetime.timedelta(days=DAYS_AFTER)
 
 
 class StringSway:
@@ -697,7 +700,7 @@ OPENED, AFTER = 25, 26
 
 def _advent():
     """1-24 = that December day (the tree gets a bit more each day), 25 =
-    Christmas Day (presents opened), 26 = the rest of the month. From Black
+    Christmas Day (presents opened), 26 = the days after. From Black
     Friday to the end of November the tree's just gone up (day 1).
     Previewing on the knob outside the season shows Christmas Eve's tree."""
     today = datetime.date.today()
