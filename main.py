@@ -632,14 +632,17 @@ def main_loop():
 
             # The real weather, on every face and over album art: rain,
             # drizzle, storms, snow - and wind, which blows the theme's
-            # gust harder (radio/weatherfx.py)
+            # gust harder (radio/weatherfx.py). Not in the Flyers' arena,
+            # which has a roof (a theme's NO_WEATHER).
+            _no_weather = not is_playing and getattr(_look_owner, "NO_WEATHER", False)
             try:
                 if _wx.update(weather_condition, weather.weather_extra(), now_ts):
                     for _t, _d in theme_decor:           # a preview just started: blow the gust now
                         if getattr(_d, "gust", None) is not None and not _d.gust.active():
                             _d.gust.next_at = now_ts + 1.0
-                theme_gust.WIND = _wx.wind_factor()
-                frame = _wx.draw(frame, current_night_mode, now_ts, on_art=is_playing, plain=_look_owner is None)
+                theme_gust.WIND = 1.0 if _no_weather else _wx.wind_factor()
+                if not _no_weather:
+                    frame = _wx.draw(frame, current_night_mode, now_ts, on_art=is_playing, plain=_look_owner is None)
             except Exception:
                 _log_throttled("weatherfx", f"weather effect error (skipped):\n{traceback.format_exc(limit=4)}",
                                every=600.0)
@@ -722,7 +725,7 @@ def main_loop():
                        or (controls._last_tap_ts and now_ts - controls._last_tap_ts < TAP_PULSE_DURATION)
                        or now_ts < state.toast[1] + 0.5
                        or dialpops.busy(now_ts)
-                       or _wx.busy(now_ts)
+                       or (_wx.busy(now_ts) and not _no_weather)
                        or any((themes.gust_busy(decor) if is_playing else themes.decor_busy(decor))
                               for theme, decor in theme_decor
                               if theme.NAME in _showing and (getattr(theme, "LOOK", None) is None
@@ -735,7 +738,7 @@ def main_loop():
                 _theme_fps = 0 if is_playing else max(
                     [themes.decor_fps(decor) for theme, decor in theme_decor
                      if theme is _look_owner and theme.NAME in _showing] or [0])       # the Flyers' game: 10
-                _frame_budget = 1.0 / max(PLAYING_FPS if is_playing else IDLE_FPS, _wx.fps(), _theme_fps)   # rain falls at 10
+                _frame_budget = 1.0 / max(PLAYING_FPS if is_playing else IDLE_FPS, 0 if _no_weather else _wx.fps(), _theme_fps)   # rain falls at 10
             _frame_elapsed = time.time() - now_ts
             _wait = _frame_budget - _frame_elapsed
             if _frame_budget <= TARGET_FRAME_SECONDS:

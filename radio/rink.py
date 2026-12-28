@@ -285,6 +285,7 @@ class Game:
         self.acted = set()                      # the ones they've done
         self.up, self.running = FIVE, True
         self.dead = self.held = False           # between a whistle and a faceoff; frozen under the goalie
+        self.since = 0.0                        # when that last changed
         self.actor = self.foe = self.cast = None        # who the next play's for, who's against him, and which play that is
         self.reset()
 
@@ -543,7 +544,7 @@ class Game:
         if script is not None and self.script is None:              # picking it up: whatever's gone by is history
             self.acted = {p.name for when, p in script if when <= self.t}
             self.cast = self.scored = None
-            self.held, self.dead = False, not running
+            self.held, self.dead, self.since = False, not running, self.t
             if self.dead:
                 self.owner = self.flight = None
             elif self.owner is None:
@@ -628,6 +629,10 @@ class Game:
             elif self.scored is not None and self.t - self.scored[0] < 12 and (drop is None or drop[0] - self.t > 7):
                 self._celebrate(dt)
                 return
+            elif self.running and self.t - self.since > 2.5 and (drop is None or drop[0] - self.t > 4):           # so's this: the clock's going
+                self.dead, self.scored = False, None
+                x, y = self.puck or (0, 0)
+                self._hand(min(self._side(0) + self._side(1), key=lambda p: math.hypot(p.x - x, p.y - y)))
             else:
                 self.scored = None
                 self._gather(dt, drop)
@@ -635,12 +640,12 @@ class Game:
         self._work(dt, jobs)
 
     def _whistle(self):
-        self.dead, self.held = True, False
+        self.dead, self.held, self.since = True, False, self.t
         self.owner = self.flight = self.cast = None
 
     def _drop(self, play):
         """The puck's down: back to the winner's point man."""
-        self.dead = self.held = False
+        self.dead, self.held, self.since = False, False, self.t
         self.scored = self.cast = None
         self.puck = [play.x, play.y]
         men = [p for p in self._side(play.team) if p.role[1:] == "D"] or self._side(play.team)
@@ -670,7 +675,7 @@ class Game:
         if job is not None and stop is not None and stop[0] < job[0]:
             job = None                                              # there's a whistle first
         left = job[0] - self.t if job else 99.0
-        if not self.running and left > 6 and (stop is None or stop[2] == "faceoff"):
+        if not self.running and left > 6 and (stop is None or stop[2] == "faceoff") and self.t - self.since > 3:
             return self._whistle()                                  # the clock's stopped, whatever the list says
         while job is not None and job[2] in ("hit", "giveaway", "takeaway") and self.cast != job[1] and left < STEER and self._too_far(job, left):
             self.acted.add(job[1])                                  # the list was slow with it: let it go
@@ -799,7 +804,7 @@ class Game:
             self._hand(who)
         elif kind == "goal":
             self.scored = (self.t, who.team, who)
-            self.dead, self.owner, self.cast = True, None, None
+            self.dead, self.owner, self.cast, self.since = True, None, None, self.t
         elif kind == "iced" or kind == "shot" and stop is not None and stop[0] - self.t < 6 and (job is None):
             self.held = True                                        # frozen: the whistle's coming
         elif kind == "loose":

@@ -818,6 +818,7 @@ def _spotlights(spots):
 # ======================================================================
 NAME = "flyers"
 ALWAYS_NIGHT = True      # game days always wear the night look (see radio.weather.is_night_mode)
+NO_WEATHER = True        # it doesn't rain or snow in the building (see main.py)
 active = gameday_active
 
 
