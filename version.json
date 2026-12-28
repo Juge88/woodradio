@@ -1,7 +1,7 @@
 {
-  "version": 84,
-  "url": "https://raw.githubusercontent.com/Juge88/woodradio/updates/woodradio-update-v84.tar.gz",
-  "md5": "bf52fe520857a67f9be2f85b45cdd630",
-  "size": 33020272,
-  "notes": "The app's Playing page fits the screen and no longer slides."
+  "version": 85,
+  "url": "https://raw.githubusercontent.com/Juge88/woodradio/updates/woodradio-update-v85.tar.gz",
+  "md5": "d10be77853d37cf1fb2048beb93b8438",
+  "size": 33020502,
+  "notes": "The plain face glows a little softer at night."
 }
