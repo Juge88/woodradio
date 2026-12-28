@@ -775,6 +775,169 @@ def composite_gauge_with_fade(img, gauge_layer, alpha_mult, y_offset=0):
     return img_rgba.convert("RGB")
 
 
+# ======================================================================
+# The holiday faces' clock numbers
+#
+# The numbers go onto a finished face, last of all. The face without them is
+# kept, so a minute rolling over only moves numbers about - rebuilding the
+# whole face (~140ms on the Pi) for each step left a roll two or three steps.
+# After dark they're lit from inside like the plain face's (radio/dial.py),
+# each in its theme's own colour.
+# ======================================================================
+LIT_GLOW = ((1.4, 0.30), (4.5, 0.26), (13.0, 0.24))     # the light round a number: (how far, how strong)
+LIT_LOGO_GLOW = ((1.2, 0.22), (3.5, 0.16), (9.0, 0.16))  # and round the name
+LIT_CORE, LIT_WHITE = 0.42, (255, 246, 222)              # how far a lit number's own colour goes toward (warm) white
+LIT_DEPTH = 1.7                # the glow is this much deeper a colour than the number
+LIT_PAD = 38                   # room for the glow
+ROLL_NEEDLE = 0.35             # the needle can be this far on from the kept face while a minute rolls
+
+_kept_face = {}
+_lit_logo = {}
+_ROOT = np.sqrt(np.arange(65026)).round().astype(np.uint8)
+
+
+def _clock_places(hour, minute):
+    """Where the hour, colon and minute go on the 2x face: [(text, x)], the
+    top, and where they end."""
+    font = fonts["clock_big"]
+    d = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+
+    def width(s):
+        b = d.textbbox((0, 0), s, font=font)
+        return b[2] - b[0]
+    b = d.textbbox((0, 0), f"{hour}:{minute}", font=font)
+    top = (SH - (b[3] - b[1])) / 2 - 60 * SCALE
+    wh, wc, wm = width(hour), width(":"), width(minute)
+    x = SW / 2 - (wh + wc + wm) / 2
+    return [(hour, x), (":", x + wh), (minute, x + wh + wc)], top, x + wh + wc + wm
+
+
+def _clock_mask(hour, minute, roll=None, old_minute=None, pad=0):
+    """The numbers as a mask on the screen's own pixels: (mask, left, top).
+    Mid-roll the old minute goes up and out as the new one comes up behind it,
+    and the hour glides over if the new minute is wider or narrower."""
+    font = fonts["clock_big"]
+    parts, top, right = _clock_places(hour, minute)
+    if roll is None or old_minute is None:
+        words, travel = [(s, x, 0.0, 1.0) for s, x in parts], 0.0
+        left = parts[0][1]
+    else:
+        roll = min(1.0, max(0.0, roll))
+        was, _, was_right = _clock_places(hour, old_minute)
+        over = was[0][1] - parts[0][1]
+        glide = over * (1.0 - smoothstep(0, 1, roll))
+        eased, travel = gfx.ease_out_back(roll, overshoot=1.3), font.size * dial.DIGIT_ROLL
+        words = [(s, x + glide, 0.0, 1.0) for s, x in parts[:2]]
+        words += [(old_minute, was[2][1] - over + glide, -eased * travel, max(0.0, 1.0 - roll * 1.8)),
+                  (minute, parts[2][1] + glide, (1.0 - eased) * travel, min(1.0, roll * 1.6))]
+        left, right = min(parts[0][1], was[0][1]), max(right, was_right)
+    box = ImageDraw.Draw(Image.new("L", (1, 1))).textbbox((0, 0), "0123456789:", font=font)
+    x0 = max(0, int(left / SCALE) - 8 - pad)
+    x1 = min(WIDTH, int(right / SCALE) + 12 + pad)
+    y0 = max(0, int((top + box[1] - travel * 1.15) / SCALE) - 3 - pad)
+    y1 = min(HEIGHT, int((top + box[3] + travel) / SCALE) + 4 + pad)
+    mask = None
+    for text, x, dy, level in words:
+        if level <= 0.0:
+            continue
+        m = Image.new("L", ((x1 - x0) * SCALE, (y1 - y0) * SCALE), 0)
+        # (whole steps of the 2x picture: a part step above the edge trims the letters' tops)
+        ImageDraw.Draw(m).text((round(x) - x0 * SCALE, round(top + dy) - y0 * SCALE), text, font=font, fill=int(255 * level))
+        mask = m if mask is None else ImageChops.lighter(mask, m)
+    return mask.reduce(SCALE), x0, y0
+
+
+def _glow_light(mask, colour, glow, level):
+    """The light round a lit shape, as squares of brightness (squares add up
+    much as real light does)."""
+    w, h = mask.size
+    total = np.zeros((h, w), dtype=np.float32)
+    for far, strong in glow:
+        less = 4 if far > 8 else 2 if far > 3 else 1    # the softer it is, the smaller it can be worked out
+        if less > 1:
+            small = mask.resize((max(1, w // less), max(1, h // less)), Image.BOX).filter(ImageFilter.GaussianBlur(far / less))
+            blurred = small.resize((w, h), Image.BILINEAR)
+        else:
+            blurred = mask.filter(ImageFilter.GaussianBlur(far))
+        total += np.asarray(blurred, dtype=np.float32) * strong
+    peak = float(max(colour)) or 1.0
+    deep = np.array([(c / peak) ** (2 * LIT_DEPTH) for c in colour], dtype=np.float32) * 255.0 * level * dial.NIGHT_GLOW
+    return (total[..., None] * deep).astype(np.uint32)
+
+
+def _add_light(img, at, light):
+    x, y = at
+    h, w = light.shape[:2]
+    area = np.array(img.crop((x, y, x + w, y + h)), dtype=np.uint32)
+    area *= area
+    area += light
+    np.minimum(area, 65025, out=area)
+    img.paste(Image.fromarray(_ROOT[area]), at)
+
+
+def _dimmed(colour, lamp_level):
+    return tuple(min(255, int(c * lamp_level)) for c in colour)
+
+
+def _paleness(colour):
+    """1 for a pale colour, less for a strong one: orange mixed with white goes
+    salmon, so the Flyers' and Halloween's numbers keep nearly all their own."""
+    pale = min(1.0, sorted(colour)[1] / float(max(colour) or 1))
+    return max(0.12, smoothstep(0.35, 0.80, pale))
+
+
+def _set_clock(face, night_progress, text_color, lamp_level, hour, minute, roll=None, old_minute=None):
+    """The numbers onto a finished face (which is left as it was)."""
+    img = face.copy()
+    rolling = roll is not None and old_minute is not None
+    if night_progress > 0.5:
+        lit = min(1.0, (night_progress - 0.5) * 2)
+        mask, x, y = _clock_mask(hour, minute, roll, old_minute, pad=LIT_PAD)
+        _add_light(img, (x, y), _glow_light(mask, text_color, LIT_GLOW, lit * lamp_level ** 2))
+        img.paste(_dimmed(blend_color(text_color, LIT_WHITE, LIT_CORE * lit * _paleness(text_color)), lamp_level), (x, y), mask)
+    elif rolling:
+        mask, x, y = _clock_mask(hour, minute, roll, old_minute)
+        img.paste(_dimmed(INK_HIGHLIGHT, lamp_level), (x - 1, y - 1), mask.point([v // 3 for v in range(256)]))
+        img.paste(_dimmed(text_color, lamp_level), (x, y), mask)
+    else:
+        # printed on the 2x background and brought down with it, as ever
+        parts, top, right = _clock_places(hour, minute)
+        font = fonts["clock_big"]
+        d = ImageDraw.Draw(Image.new("L", (1, 1)))
+        b = d.textbbox((0, 0), f"{hour}:{minute}", font=font)
+        box = (max(0, int(parts[0][1] / SCALE) - 8), max(0, int(top / SCALE) - 2),    # (from above the type's own top line)
+               min(WIDTH, int(right / SCALE) + 12), min(HEIGHT, int((top + b[3]) / SCALE) + 4))
+        big = _day_card().crop(tuple(v * SCALE for v in box))
+        d = ImageDraw.Draw(big)
+        for text, x in parts:
+            draw_embossed_text(d, (x - box[0] * SCALE, top - box[1] * SCALE), text, font, text_color, INK_HIGHLIGHT)
+        img.paste(ImageEnhance.Brightness(big.reduce(SCALE)).enhance(lamp_level), box[:2])
+    return img
+
+
+def _day_card():
+    return face_background(False)
+
+
+def _light_logo(img, colour, lamp_level, lit):
+    """The name's glow at night, to go under it."""
+    if _lit_logo.get("key") != colour:
+        w = LOGO_HOME_WIDTH
+        big = get_logo_mask()
+        h, pad = int(w * (big.height / big.width)), 30
+        m = Image.new("L", (w + 2 * pad, h + 2 * pad), 0)
+        m.paste(big.resize((w, h), Image.LANCZOS), (pad, pad))
+        x, y = int(WIDTH / 2 - w / 2) - pad, int(logo_top_for_centre(w, LOGO_HOME_CY)) - pad
+        light = _glow_light(m, colour, LIT_LOGO_GLOW, 1.0)[:HEIGHT - y]
+        _lit_logo.update(key=colour, light=light, at=(x, y))
+    light, k = _lit_logo["light"], int(256 * lit * lamp_level ** 2)
+    _add_light(img, _lit_logo["at"], light if k == 256 else light * k >> 8)
+
+
+def _keep_key(night_progress, gauge_alpha, connected):
+    return (face_content_key(), night_progress, round(gauge_alpha, 3), connected, datetime.date.today())
+
+
 def render_frame(t, night_progress, gauge_alpha, needle_value, lamp_level, bulb_level,
                   digit_roll_progress=None, old_minute=None, new_minute="45", hour_str="8",
                   connected=True, needle_energy=0.0, show_gauge=None):
@@ -790,6 +953,14 @@ def render_frame(t, night_progress, gauge_alpha, needle_value, lamp_level, bulb_
     _t0 = time.perf_counter()
 
     pal = face_palette()
+    settled = CRISP and (night_progress <= 0.0 or night_progress >= 1.0)
+    if digit_roll_progress is not None and old_minute is not None and settled:
+        kept = _kept_face
+        if (kept.get("key") == _keep_key(night_progress, gauge_alpha, connected) and kept["lamp"] == lamp_level
+                and abs(kept["needle"] - needle_value) < ROLL_NEEDLE):
+            return _set_clock(kept["face"], night_progress, pal["cream"] if night_progress >= 1.0 else pal["ink"],
+                              lamp_level, hour_str, new_minute, digit_roll_progress, old_minute)
+    clock_last = settled or (CRISP and night_progress > 0.5)      # see _set_clock()
     bg_blend_t = smoothstep(0, 1, night_progress)
     # only mix the day and night backgrounds while it's actually changing over
     # (dusk/dawn) - the rest of the time one of them is all there is
@@ -827,7 +998,9 @@ def render_frame(t, night_progress, gauge_alpha, needle_value, lamp_level, bulb_
     total_w = hour_w + colon_w + minute_w
     start_x = SW / 2 - total_w / 2
 
-    if night_progress > 0.5:
+    if clock_last:
+        pass
+    elif night_progress > 0.5:
         glow_alpha = int(160 * min(1.0, (night_progress - 0.5) * 2))
         draw_glow_text(img, (start_x, time_y), hour_display, time_font, text_color, glow_alpha=glow_alpha)
         draw_glow_text(img, (start_x + hour_w, time_y), ":", time_font, text_color, glow_alpha=glow_alpha)
@@ -838,7 +1011,9 @@ def render_frame(t, night_progress, gauge_alpha, needle_value, lamp_level, bulb_
         draw_embossed_text(draw, (start_x + hour_w, time_y), ":", time_font, text_color, highlight)
 
     # Minute - either static or mid-roll
-    if digit_roll_progress is not None and old_minute is not None:
+    if clock_last:
+        pass
+    elif digit_roll_progress is not None and old_minute is not None:
         draw_rolling_digit(img, start_x + hour_w + colon_w, time_y, old_minute, new_minute,
                             time_font, text_color, digit_roll_progress, night_progress > 0.5)
     else:
@@ -910,12 +1085,19 @@ def render_frame(t, night_progress, gauge_alpha, needle_value, lamp_level, bulb_
     _t0 = _rf_mark("brightness", _t0)
 
     logo_color = blend_color(pal["logo_day"], pal["logo_night"], bg_blend_t)
+    if CRISP and night_progress > 0.5:
+        _light_logo(img, tuple(logo_color), lamp_level, min(1.0, (night_progress - 0.5) * 2))
     draw_logo(img, WIDTH / 2, logo_top_for_centre(LOGO_HOME_WIDTH, LOGO_HOME_CY), LOGO_HOME_WIDTH, logo_color,
               night_progress > 0.5, alpha_mult=lamp_level)
     _t0 = _rf_mark("logo", _t0)
 
     img = apply_edge_light(img, bg_blend_t)
     _t0 = _rf_mark("edge_light", _t0)
+    if clock_last:
+        if settled:
+            _kept_face.update(key=_keep_key(night_progress, gauge_alpha, connected), face=img, lamp=lamp_level, needle=needle_value)
+        img = _set_clock(img, night_progress, text_color, lamp_level, hour_str, new_minute, digit_roll_progress, old_minute)
+        _t0 = _rf_mark("clock_last", _t0)
     gfx._render_section_count += 1
 
     return img

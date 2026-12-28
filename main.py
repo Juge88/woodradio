@@ -464,7 +464,7 @@ def main_loop():
             digit_roll_progress = None
             if digit_roll_active:
                 elapsed = now_ts - digit_roll_start
-                digit_roll_progress = min(1.0, elapsed / (dial.ROLL_SECONDS if _plain else 0.28))
+                digit_roll_progress = min(1.0, elapsed / dial.ROLL_SECONDS)
                 if digit_roll_progress >= 1.0:
                     digit_roll_active = False
                     digit_roll_progress = None
@@ -527,7 +527,7 @@ def main_loop():
                 # face rebuild never lands in the middle of it. Real changes
                 # (the minute, a transition, the forecast...) still go through.
                 _hold = any(themes.hold_face(decor) for theme, decor in theme_decor if theme.NAME in themes.showing())
-                if (digit_roll_active or _cached_mid_roll) and _cached_lamp_level is not None and _plain:
+                if (digit_roll_active or _cached_mid_roll) and _cached_lamp_level is not None:
                     # a change of lamp level touches every row of the screen, and
                     # sending all of it just as the minute starts to roll cost
                     # the roll its first few steps - so that waits a moment
