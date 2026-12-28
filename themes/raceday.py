@@ -43,7 +43,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 from radio import passing, race, speedway
 from radio.display import HEIGHT, SCALE, SH, SW, WIDTH
-from radio.forecast import PLATE, PLATE_LOOK
+from radio.look import PLATE, PLATE_LOOK
 from themes import base
 from themes.base import _theme_forced
 from themes.gust import Gust

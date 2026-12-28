@@ -16,3 +16,8 @@ except ImportError:
     LOOK = "crisp"
 
 CRISP = str(LOOK).strip().lower() != "classic"
+
+# The board the forecast goes on over a busy scene. Kept here, not in radio/forecast.py: the race
+# theme needs it too, and forecast.py loads the themes - each would be waiting for the other at start-up.
+PLATE = (7, 215, 473, 269)
+PLATE_LOOK = {True: ((74, 80, 98), (14, 16, 24)), False: ((132, 146, 168), (238, 243, 249))}         # night or day: its edge, and what it's filled with

@@ -5,7 +5,7 @@ import math
 
 from radio.display import WIDTH
 from radio.gfx import CREAM, CREAM_DIM, draw_crisp_text, fonts, INK_BLACK, INK_DIM
-from radio.look import CRISP
+from radio.look import CRISP, PLATE, PLATE_LOOK
 import themes
 
 _forecast_icon_cache = {}
@@ -106,8 +106,6 @@ def _small_icon(icon, condition, night_mode, size):
     return small
 
 
-PLATE = (7, 215, WIDTH - 7, 269)
-PLATE_LOOK = {True: ((74, 80, 98), (14, 16, 24)), False: ((132, 146, 168), (238, 243, 249))}         # night or day: its edge, and what it's filled with
 
 
 def draw_forecast_overlay(canvas, night_mode, forecast):
