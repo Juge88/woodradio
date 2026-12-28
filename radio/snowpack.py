@@ -31,7 +31,7 @@ from radio import settings
 # the themes it piles up on, and the parts of each scene to leave bare
 # (x0, y0, x1, y1 boxes in screen pixels)
 THEMES = {
-    "valentines": [],
+    "valentines": [(376, 60, 480, 146)],                     # the moon (and by day the clouds)
     "thanksgiving": [(370, 40, 480, 190)],                    # the moon
     "newyear": [(0, 0, 480, 62), (0, 60, 100, 192)],         # the garland, the balloons and the top of the mast
 }

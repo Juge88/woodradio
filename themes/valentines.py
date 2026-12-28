@@ -1,10 +1,10 @@
 """Valentine's Day - the carved oak.
 
-A fresh build (none of the old banner/candle/heart-burst art): the face goes
-wine-dark with blush text at night, blush-cream by day, and a big old oak
-stands behind the gauge with "A+K" carved in a heart on its trunk (glowing softly at night), a rope
-swing on its low branch, and four paper-heart lanterns hung in the crown
-(they glow at night).
+A big old oak with heart-shaped leaves stands on the left with "A+K" carved in
+its trunk; one great limb reaches out over the clock with heart lanterns hung
+along it, and a rope swing hangs from the low branch. Across the field there's a
+little cottage with hearts coming out of the chimney. Wine-dark with a moon and
+the lanterns lit at night, blush and cream by day. (Rebuilt December 2026.)
 
 Animations (Decor):
   cardinals   a pair flies in now and then, perches on the swing branch
@@ -20,18 +20,19 @@ Shows from two weeks before February 14 through three days after.
 """
 
 import math
+import os
 import random
 import time
 
-import numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw
 
 from radio import state as _state
-from radio.display import HEIGHT, SCALE, SH, SW, WIDTH
+from radio.display import HEIGHT, SCALE, WIDTH
 from themes.base import _in_date_window, _theme_forced
 
 S = SCALE
 _rng = random.Random()      # the animations' own dice, so they don't shift anyone else's
+ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "valentines_assets")
 VALENTINE_MODE = "auto"   # "auto" (Feb 14, 2wk before/3d after) | "on" | "off"
 
 # How often each animation comes around (seconds, picked at random between the two).
@@ -43,20 +44,13 @@ SWING_EVERY = (60, 120)           # a breeze sets the swing swaying
 SQUIRREL_EVERY = (90, 180)        # a squirrel runs up the oak
 
 LOOK = {
-    "night": dict(bg=(26, 8, 14), glow=(76, 22, 36), text=(255, 198, 190), dim=(222, 150, 152)),
+    "night": dict(bg=(28, 8, 22), glow=(96, 30, 56), text=(255, 206, 194), dim=(236, 164, 160), logo=(255, 150, 146)),
     "day": dict(bg=(246, 232, 228), glow=(253, 245, 242), text=(122, 22, 38), dim=(152, 92, 98), logo=(176, 40, 56)),
 }
 _COLORS = {
-    True: dict(trunk=(34, 14, 16), bark=(22, 8, 10), canopy=[(96, 34, 50), (46, 13, 22), (62, 20, 32)],
-               ground=(30, 10, 16), ground2=(38, 13, 20), carve_in=(236, 146, 124), carve_line=(20, 8, 8),
-               rope=(120, 92, 70), seat=(70, 44, 34)),
-    False: dict(trunk=(128, 90, 72), bark=(100, 68, 54), canopy=[(252, 228, 232), (222, 136, 154), (240, 178, 190)],
-                ground=(222, 206, 196), ground2=(210, 190, 180), carve_in=(222, 186, 148), carve_line=(84, 52, 40),
-                rope=(150, 116, 84), seat=(120, 82, 60)),
+    True: dict(rope=(150, 108, 84), seat=(128, 76, 54)),
+    False: dict(rope=(150, 116, 84), seat=(140, 92, 68)),
 }
-_FONT_SERIF_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"
-LANTERNS = [(26, 118), (96, 118), (140, 44), (184, 34)]
-HEART = (67, 178, 36)                 # the carved heart: centre x, y, width (screen px)
 
 
 def valentine_active():
@@ -83,151 +77,15 @@ def scene(night_mode):
     return _scene_cache[key]
 
 
-def glow_tile(lay, cx, cy, r, colour, strength=90):
-    half = int(r * 2.2)
-    g = Image.new("L", (half * 2, half * 2), 0)
-    ImageDraw.Draw(g).ellipse([half - r, half - r, half + r, half + r], fill=strength)
-    g = g.filter(ImageFilter.GaussianBlur(r * 0.45))
-    tile = Image.new("RGBA", g.size, colour + (0,))
-    tile.putalpha(g)
-    x0, y0 = int(cx - half), int(cy - half)
-    sx, sy = max(0, -x0), max(0, -y0)
-    lay.alpha_composite(tile.crop((sx, sy, tile.width, tile.height)), (max(0, x0), max(0, y0)))
-
-
-def heart_pts(cx, cy, w, n=60):
-    """Heart outline centred at (cx, cy), width w (screen px)."""
-    pts = []
-    for i in range(n):
-        t = i / n * 2 * math.pi
-        x = 16 * math.sin(t) ** 3
-        y = -(13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t) - math.cos(4 * t))
-        pts.append((cx + x * w / 34, cy + y * w / 34))
-    return pts
-
-
 def ground_y(x):
     xf = x / WIDTH
     return 292 - 10 * math.sin(xf * math.pi * 1.3 + 0.3) - 8 * abs(xf - 0.5)
 
 
-def _tree(night):
-    """Oak: thick trunk with bark lines, limbs, a big clumped crown up and over."""
-    c = _COLORS[night]
-    s = 4
-    im = Image.new("RGBA", (WIDTH * s, HEIGHT * s), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-
-    def poly(pts, col):
-        d.polygon([(x * s, y * s) for x, y in pts], fill=col + (255,))
-
-    def line(pts, col, w):
-        d.line([(x * s, y * s) for x, y in pts], fill=col + (255,), width=max(1, int(w * s)), joint="curve")
-
-    def blob(x, y, r, col):
-        d.ellipse([(x - r) * s, (y - r) * s, (x + r) * s, (y + r) * s], fill=col + (255,))
-
-    # trunk: flared base, two main limbs up into the crown, one low limb for the swing
-    base = ground_y(66) + 6
-    poly([(28, base), (44, base - 26), (46, base - 100), (54, 132), (82, 132), (88, base - 100), (90, base - 26),
-          (108, base)], c["trunk"])
-    limbs = [
-        [(62, 140), (40, 106), (18, 80)],
-        [(76, 138), (96, 102), (118, 72), (142, 48)],
-        [(68, 140), (72, 100), (80, 66)],
-        [(82, 196), (116, 186), (156, 182)],          # the low branch with the swing
-    ]
-    for pts, w in zip(limbs, (11, 9, 8, 7)):
-        line(pts, c["trunk"], w)
-    for x0 in (52, 59, 66, 74, 81):                   # bark lines
-        line([(x0, base - 4), (x0 + 1.5, base - 60), (x0 - 0.5, 140)], c["bark"], 0.9)
-    # the crown: one bold two-tone silhouette built from merged lobes -
-    # a big one over the tree, reaching over the top of the clock but never into it
-    lobes = [(66, 60, 56), (18, 70, 36), (124, 22, 32), (166, 14, 28), (204, 8, 23), (40, 22, 40),
-             (98, 10, 40), (148, -4, 30), (-6, 40, 34), (82, 96, 32), (36, 104, 30), (8, 108, 26), (104, 50, 22)]
-    mask = Image.new("L", im.size, 0)
-    md = ImageDraw.Draw(mask)
-    for x, y, r in lobes:
-        md.ellipse([(x - r) * s, (y - r) * s, (x + r) * s, (y + r) * s], fill=255)
-    im.paste(Image.new("RGBA", im.size, c["canopy"][1] + (255,)), (0, 0), mask)
-    # lighter lobes up and to the left, clipped to the crown - flat two-tone
-    hi = Image.new("L", im.size, 0)
-    hd = ImageDraw.Draw(hi)
-    for x, y, r in lobes:
-        hd.ellipse([(x - r * 0.72 - 5) * s, (y - r * 0.72 - 6) * s, (x + r * 0.72 - 5) * s, (y + r * 0.72 - 6) * s],
-                   fill=255)
-    hi = Image.fromarray(np.minimum(np.asarray(hi), np.asarray(mask)).astype(np.uint8), mode="L")
-    im.paste(Image.new("RGBA", im.size, c["canopy"][2] + (255,)), (0, 0), hi)
-    d = ImageDraw.Draw(im)
-    # blossom flecks scattered in the crown (fixed seed: the same tree every time)
-    rng = random.Random(9)
-    for _ in range(70):
-        x, y = rng.uniform(-10, 230), rng.uniform(-10, 140)
-        if mask.getpixel((int(max(0, x) * s), int(max(0, y) * s))) and rng.random() < 0.9:
-            blob(x, y, rng.uniform(1.0, 1.8), c["canopy"][0])
-    # (the rope swing hangs from the low branch, but it's drawn live - see Swing - so it can sway)
-    return im.resize((SW, SH), Image.LANCZOS)
-
-
-def _heart_layer(night):
-    """The carved heart with A+K, on its own layer so it can glow at night."""
-    c = _COLORS[night]
-    s = 4
-    im = Image.new("RGBA", (WIDTH * s, HEIGHT * s), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-
-    def poly(pts, col):
-        d.polygon([(x * s, y * s) for x, y in pts], fill=col + (255,))
-
-    hx, hy, hw = HEART
-    poly(heart_pts(hx, hy, hw), c["carve_line"])
-    poly(heart_pts(hx, hy + 0.3, hw - 4), c["carve_in"])
-    try:
-        f = ImageFont.truetype(_FONT_SERIF_BOLD, int(11 * s))
-    except OSError:
-        f = ImageFont.load_default()
-    txt = "A+K"
-    bb = d.textbbox((0, 0), txt, font=f)
-    d.text((hx * s - (bb[2] - bb[0]) / 2 - bb[0], (hy - 6.5) * s - bb[1]), txt, font=f, fill=c["carve_line"] + (255,))
-    return im.resize((SW, SH), Image.LANCZOS)
-
-
-def _lantern_sprite(night):
-    s = 4
-    W, H = 14, 22
-    im = Image.new("RGBA", (W * s, H * s), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    d.line([(7 * s, 0), (7 * s, 7 * s)], fill=(60, 40, 36, 255), width=int(0.6 * s))
-    body = (255, 110, 120) if night else (214, 60, 78)
-    hp = heart_pts(7, 14, 12)
-    d.polygon([(x * s, y * s) for x, y in hp], fill=body + (255,), outline=(90, 20, 30, 255), width=int(0.7 * s))
-    d.line([(4 * s, 12 * s), (10 * s, 12 * s)], fill=(160, 40, 56, 200), width=int(0.5 * s))
-    return im.resize((W, H), Image.LANCZOS)
-
-
 def _build_scene(night):
-    c = _COLORS[night]
-    lay = Image.new("RGBA", (SW, SH), (0, 0, 0, 0))
-    d = ImageDraw.Draw(lay)
-    # rolling ground, a second soft rise behind on the right
-    def rise(x):                                   # eases in from nothing, so there's no step at its left edge
-        k = min(1.0, max(0.0, (x - 170) / 190.0))
-        return (16 + 10 * math.sin(x / 70.0)) * k * k * (3 - 2 * k)
-    pts = [(x, ground_y(x) - rise(x)) for x in range(170, 490, 6)]
-    d.polygon([(x * S, y * S) for x, y in pts] + [(490 * S, SH), (170 * S, SH)], fill=c["ground2"] + (255,))
-    pts = [(x, ground_y(x)) for x in range(-5, 490, 5)]
-    d.polygon([(x * S, y * S) for x, y in pts] + [(490 * S, SH), (-5 * S, SH)], fill=c["ground"] + (255,))
-    lay = Image.alpha_composite(lay, _tree(night))
-    if night:                                       # the carving glows softly, like the lanterns
-        glow_tile(lay, HEART[0] * S, HEART[1] * S, 30 * S, (255, 140, 120), strength=160)
-    lay = Image.alpha_composite(lay, _heart_layer(night))
-    lan = _lantern_sprite(night)
-    lan2 = lan.resize((lan.width * S, lan.height * S), Image.LANCZOS)
-    for x, y in LANTERNS:
-        if night:
-            glow_tile(lay, x * S, (y + 14) * S, 16 * S, (255, 110, 120), strength=110)
-        lay.alpha_composite(lan2, (int((x - 7) * S), int(y * S)))
-    return lay
+    """The oak and the field behind it, from the pictures release/valentines_art/oak.py draws."""
+    with Image.open(os.path.join(ASSETS, f"oak_{'night' if night else 'day'}.png")) as im:
+        return im.convert("RGBA")
 
 
 # ---------------------------------------------------------------------------
@@ -585,6 +443,7 @@ class Squirrel:
 # see themes/__init__.py).
 # ======================================================================
 NAME = "valentines"
+SCENE_DISK_CACHE = False        # (the scene is a finished picture already)
 active = valentine_active
 
 

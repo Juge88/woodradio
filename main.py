@@ -13,7 +13,7 @@ Where things live:
     snowpack.py      snow piling up on the Valentine's, Thanksgiving and New
                      Year's scenes while it snows, melting after
     weatherfx.py     the real weather on every face and over album art - rain,
-                     drizzle, storms, fog, snow, wind
+                     drizzle, storms, snow, wind
     weather.py       weather and day/night
     network.py       background worker: Spotify poll, weather, wifi
     spotify.py       Spotify client, rate-limit hold, radio-only controls
@@ -631,7 +631,7 @@ def main_loop():
                                        every=600.0)
 
             # The real weather, on every face and over album art: rain,
-            # drizzle, storms, fog, snow - and wind, which blows the theme's
+            # drizzle, storms, snow - and wind, which blows the theme's
             # gust harder (radio/weatherfx.py)
             try:
                 if _wx.update(weather_condition, weather.weather_extra(), now_ts):

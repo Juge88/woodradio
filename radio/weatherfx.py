@@ -9,8 +9,6 @@ it's coming down taken from OpenWeather's condition code:
   thunderstorm     heavy rain, and every so often a lightning bolt forks down
                    the sky with a short flicker of light around it (never a
                    full-screen flash - those paint down this screen as bands)
-  fog / mist       soft banks of fog drifting slowly across the low part of
-                   the face (higher and thicker in real fog)
   snow             flakes drifting down and swaying - crystals up close, soft
                    puffs and specks further off (more of them when it's
                    heavy) - and on Valentine's, Thanksgiving and New Year's
@@ -25,27 +23,25 @@ around for a thunderstorm to see what it looks like.
 
 Rain falls continuously (each drop carries on from where it was) at 10 frames
 a second - the now-playing screen's speed, which the radio already handles
-easily - with streaks just long enough to join up from frame to frame. Fog
-only needs a few steps a second. Only lightning asks for full speed, briefly.
+easily - with streaks just long enough to join up from frame to frame. Only
+lightning asks for full speed, briefly.
 """
 
 import math
 import random
 import time
 
-import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 from radio import settings, snowpack
 from radio.display import HEIGHT, WIDTH
 
-STEPS_PER_SECOND = 5            # how often fog moves on - the face's resting speed (main.IDLE_FPS)
 WINDY_MPH, GUSTY_MPH = 15, 25
 LIGHTNING_EVERY = (14, 40)      # seconds between bolts in a thunderstorm
 PREVIEW_SECONDS = 90
 RAIN_FPS = 10.0                 # the face's speed while it rains - the same as the now-playing screen (main.PLAYING_FPS)
 RAIN_MAX_DROPS = 130
-KINDS = ("rain", "drizzle", "storm", "fog", "snow", "wind")
+KINDS = ("rain", "drizzle", "storm", "snow", "wind")
 
 _rng = random.Random()
 
@@ -83,47 +79,20 @@ def current(condition, extra, now=None):
             return "storm", 1.0, True
         if code == 771:                                   # squalls: wind
             return None, 0.0, True
-        return "fog", {701: 0.45, 711: 0.5, 721: 0.35, 741: 0.85}.get(code, 0.4), windy
+        return None, 0.0, windy                           # fog and haze: nothing drawn (dropped 2026-12-27)
     return None, 0.0, windy
 
 
-# ---------------------------------------------------------------------------
-# Fog: a few big soft banks, drawn once, drifting slowly
-# ---------------------------------------------------------------------------
-_fog_cache = {}
-
-
-def _fog_bank(i, tone):
-    key = (i, tone)
-    if key not in _fog_cache:
-        rng = random.Random(i * 13 + 5)
-        W, H = 380, 110
-        m = Image.new("L", (W, H), 0)
-        d = ImageDraw.Draw(m)
-        for _ in range(9):                                   # puffs kept well inside, so the blur never hits an edge
-            rx, ry = rng.uniform(36, 70), rng.uniform(12, 20)
-            cx, cy = rng.uniform(50 + rx, W - 50 - rx), rng.uniform(34 + ry, H - 34 - ry)
-            d.ellipse([cx - rx, cy - ry, cx + rx, cy + ry], fill=235)
-        m = m.filter(ImageFilter.GaussianBlur(15))
-        # and fade the very edges to nothing anyway - no hard box ever shows
-        xs, ys = np.arange(W, dtype=np.float32), np.arange(H, dtype=np.float32)
-        fx = np.clip(np.minimum(xs, W - 1 - xs) / 60.0, 0, 1)
-        fy = np.clip(np.minimum(ys, H - 1 - ys) / 28.0, 0, 1)
-        m = Image.fromarray((np.asarray(m, dtype=np.float32) * fy[:, None] * fx[None, :]).astype(np.uint8))
-        col = {"day": (226, 230, 234), "night": (120, 124, 140), "art": (226, 230, 236)}[tone]
-        lay = Image.new("RGBA", (W, H), col + (0,))
-        lay.putalpha(m)
-        _fog_cache[key] = lay
-    return _fog_cache[key]
+_cache = {}
 
 
 def _faded(img, k):
     key = ("fade", id(img), round(k, 2))
-    if key not in _fog_cache:
+    if key not in _cache:
         out = img.copy()
         out.putalpha(img.getchannel("A").point(lambda v: int(v * k)))
-        _fog_cache[key] = out
-    return _fog_cache[key]
+        _cache[key] = out
+    return _cache[key]
 
 
 # ---------------------------------------------------------------------------
@@ -138,8 +107,8 @@ BOLT_TONES = {   # (halo, core, fork) - a deeper violet bolt by day so it shows 
 
 def _bolt(seed, tone="night"):
     key = ("bolt", seed, tone)
-    if key in _fog_cache:
-        return _fog_cache[key]
+    if key in _cache:
+        return _cache[key]
     rng = random.Random(seed)
     W, H = 120, 170
     lay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
@@ -163,7 +132,7 @@ def _bolt(seed, tone="night"):
     d = ImageDraw.Draw(lay)
     d.line(pts, fill=core_c, width=2)
     d.line(fork, fill=fork_c, width=1)
-    _fog_cache[key] = lay
+    _cache[key] = lay
     return lay
 
 
@@ -184,8 +153,8 @@ FLAKE_TURNS = 6
 
 def _flake(kind, size, turn, tone):
     key = ("flake", kind, size, turn, tone)
-    if key in _fog_cache:
-        return _fog_cache[key]
+    if key in _cache:
+        return _cache[key]
     fill, rim = FLAKE_TONES[tone]
     S = 4
     W = size * 2 + 4
@@ -218,7 +187,7 @@ def _flake(kind, size, turn, tone):
             d.ellipse([c - r - 0.8 * S, c - r - 0.8 * S, c + r + 0.8 * S, c + r + 0.8 * S], fill=rim + (170,))
         d.ellipse([c - r, c - r, c + r, c + r], fill=fill + (255,))
         spr = lay.resize((W, W), Image.LANCZOS).filter(ImageFilter.GaussianBlur(0.5 if kind == "puff" else 0))
-    _fog_cache[key] = spr
+    _cache[key] = spr
     return spr
 
 
@@ -302,13 +271,10 @@ class WeatherFX:
         if kind is None:
             return frame
         tone = "art" if on_art else ("night" if night_mode else "day")
-        step = int(now * STEPS_PER_SECOND)
         if kind in ("rain", "drizzle", "storm"):
             self._rain(frame, tone, now, self.level if kind != "storm" else 1.0, kind == "drizzle")
         if kind == "storm":
             self._lightning(frame, now, tone)
-        if kind == "fog":
-            self._fog(frame, tone, step / float(STEPS_PER_SECOND), self.level)
         if kind == "snow":
             self._snow(frame, tone, now, self.level)
         return frame
@@ -377,19 +343,6 @@ class WeatherFX:
             y = (ph * span_y + now * v) % span_y - 20
             x = (x0 + (now * v + ph * span_y) * lean) % (WIDTH + 80) - 40
             d.line([(x, y), (x + ln * lean, y + ln)], fill=base if near else far, width=1)
-
-    def _fog(self, frame, tone, t, level):
-        # banks stay low - over the dial and the scene, never across the time -
-        # and thin enough to see through; real fog adds more and thicker
-        k = min(0.85, 0.4 + 0.5 * level)
-        banks = [(0, 262, 3.0, 0.0), (1, 236, -2.2, 190.0), (2, 290, 2.4, 330.0)]
-        if level >= 0.7:
-            banks += [(3, 206, -1.6, 90.0), (4, 278, 1.2, 260.0)]
-        for i, y, speed, off in banks:
-            bank = _faded(_fog_bank(i, tone), k)
-            span = WIDTH + bank.width
-            x = int((off + t * speed) % span) - bank.width
-            frame.paste(bank, (x, y - bank.height // 2), bank)
 
     def _lightning(self, frame, now, tone):
         if self.bolt is None and now >= self.bolt_at:
