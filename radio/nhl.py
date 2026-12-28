@@ -119,6 +119,8 @@ def _parse_game(g):
         "schedule_state": g.get("gameScheduleState"),   # OK / PPD / CNCL
         "us": us.get("score"),
         "them": them.get("score"),
+        "shots_us": us.get("sog"),                 # (only in the live score, not the schedule)
+        "shots_them": them.get("sog"),
         "last_period_type": (g.get("gameOutcome") or {}).get("lastPeriodType"),
     }
 
@@ -148,6 +150,10 @@ def _parse_live(data, game_id):
                 "period": period.get("number", g.get("period")),
                 "period_type": period.get("periodType"),
                 "clock": clock.get("timeRemaining"),
+                "clock_running": bool(clock.get("running")),
+                "shots_us": base.get("shots_us"),
+                "shots_them": base.get("shots_them"),
+                "source": "nhl",
                 "intermission": bool(clock.get("inIntermission")),
                 "last_period_type": base.get("last_period_type"),
                 "updated": time.time(),

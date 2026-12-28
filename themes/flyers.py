@@ -1,53 +1,49 @@
-"""Flyers game day - "Broad Street".
+"""Flyers game day - the arena, from an upper-deck seat at center ice.
 
 On a game day - from an hour before puck drop until midnight (or half an
-hour after the final horn, if the game runs past midnight) - the face goes
-orange-and-black and the real Philadelphia skyline stands behind the gauge, seen from South Philly where
-the team plays: west on the left, east on the right. Every building is a real
-one at its real height (to scale with each other) and in its real
-left-to-right order; the only liberty taken is spacing - the Center City
-cluster is packed to the left so it frames the clock instead of hiding
-behind it, with City Hall just east of it and the Ben Franklin Bridge off to
-the right over the Delaware.
+hour after the final horn, if the game runs past midnight) - the face is the
+Flyers' building: two bowls of orange with the suites between them, the Cup and
+retired-number banners in the rafters, and the big center-hung scoreboard with
+the clock on it. (Until December 2026 it was the Philadelphia skyline.)
 
-  Night   black towers against the city's glow, a few warm windows, the
-          crowns lit Flyers orange (the way the real towers light up for the
-          team), City Hall's clock glowing, the bridge's cable lights on.
-  Day     the skyline in soft Flyers-orange tints, the bridge its real blue.
-  Logo    the real team logo (radio/nhl.py downloads it once) up in the sky
-          on the right. Nothing is drawn there until it has downloaded.
-  Rink    a strip of ice along the bottom; the Gwaltney logo sits on it.
-  Line    the date line becomes the game: "4:00 PM - VS BOS", then the live
+  Ice     two little teams skate on it (radio/rink.py): warm-ups before the
+          game, hockey while it's being played, the Flyers round center ice
+          after a win. Home side in its own colour, visitors in white.
+  Board   the date line becomes the game: "4:00 PM - VS BOS", then the live
           score and period, "INT 12:34" counting down the intermission, then
-          the final.
-  Goal    when the Flyers score, the whole skyline and the ice light up red in
-          waves for about 14 seconds (the bridge's cable lights chase red, the
-          logo pulses), and the line says GOAL! - held back by the goal delay
-          (Settings in the app, 30 s to start) so it doesn't beat the TV. The
-          live score on the date line waits the same amount.
-  Break   the intermission countdown: an ice resurfacer (team logo on its
-          tank) starts at the right edge when the period ends and reaches the
-          left edge at puck drop, leaving glossy fresh ice behind it - right
-          over the Gwaltney logo.
+          the final. The panel over the clock has the time left in the period
+          and the shots.
+  Goal    held back by the goal delay (Settings in the app, 30 s to start) so
+          it doesn't beat the TV - and the radio uses that wait: the team that
+          scored wins the puck, sets it up and puts it in just as the delay
+          runs out. For the Flyers the building goes red in waves for about 14
+          seconds, the crowd's up, and the line says GOAL!
+  Break   the resurfacer laps the ice, outside in, leaving it shining. It starts
+          when the period ends and pulls off as the puck drops.
+  Logo    the real team logo (radio/nhl.py downloads it once), painted at
+          center ice and on the resurfacer. Nothing's there until it has.
   After   (off by default - set AFTERGLOW = True) the morning after a win, the
           look and the final score stay up until noon.
-  Playoffs  the bridge's lights go Flyers orange.
 
-The data side lives in radio/nhl.py (schedule, live score, logo), polled by
-the network worker; nothing here touches the network.
+The pictures in flyers_assets/ are drawn by release/flyers_art/arena.py. The
+data side lives in radio/nhl.py (schedule, live score, logo), polled by the
+network worker; nothing here touches the network.
 """
 
 import datetime
 import math
-import random
+import os
 import threading
 import time
+import traceback
+import zlib
 
 import numpy as np
-from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
-from radio import nhl
-from radio.display import HEIGHT, SCALE, SH, SW, WIDTH
+from radio import nhl, rink
+from radio.display import HEIGHT, SH, SW, WIDTH
+from radio.gfx import FONT
 from themes.gust import Gust
 from themes.base import _theme_forced
 
@@ -58,68 +54,19 @@ GOAL_SECONDS = 14.0            # how long the goal light show runs
 SCORE_STALE = 240.0            # a live score this old (plus the goal delay) is marked as not updating
 INTERMISSION_SECONDS = 18 * 60  # a regular-season intermission; the NHL's own countdown wins
 FRESH_ICE_FADE = 180.0         # seconds for the glossy fresh ice to fade after puck drop
-PREVIEW_INTERMISSION = 90.0    # knob preview: a fake 90-second intermission, on a loop
-WINDOW_CHANCE = 0.055          # how many windows are lit at night (was 0.2 - too much)
+CLOCK_COASTS = 25.0            # how long the period clock runs on by itself between readings
+PLAY_FPS, MACHINE_FPS = 10, 6  # frames a second for the game (as the now-playing screen), and for the resurfacer's slow laps
 
 ORANGE = (247, 73, 2)
-
-ON_ALBUM_ART = False     # (no longer read: over album art every theme shows only its gust - main.py)
+ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "flyers_assets")
 
 LOOK = {
-    "night": dict(bg=(9, 8, 8), glow=(30, 19, 15), text=(255, 104, 34), dim=(222, 128, 86)),
+    "night": dict(bg=(12, 11, 16), glow=(26, 22, 26), text=(255, 104, 34), dim=(236, 150, 104)),
     "day": dict(bg=(236, 233, 228), glow=(250, 248, 244), text=(24, 20, 20), dim=(96, 84, 78),
                 logo=(226, 74, 18)),
 }
 
-_COLORS = {
-    True: dict(back=(16, 12, 11), front=(5, 4, 4), hall=(8, 6, 6), bridge=(10, 8, 9),
-               crown=(255, 112, 32), window=(236, 150, 84), cable_playoff=(255, 120, 40),
-               clock=(255, 222, 170), cable_light=(255, 232, 190),
-               boards=(52, 45, 43), ice=(27, 33, 39), ice_mark=(46, 56, 66)),
-    False: dict(back=(246, 216, 198), front=(238, 186, 154), hall=(234, 178, 146), bridge=(150, 172, 198),
-                crown=(226, 98, 40), window=None, cable_playoff=(236, 96, 30),
-                clock=None, cable_light=None,
-                boards=(250, 249, 247), ice=(226, 234, 241), ice_mark=(246, 250, 253)),
-}
-
-# ---------------------------------------------------------------------------
-# The skyline, in screen pixels. PX_PER_FOOT keeps every building to scale
-# with every other; BASE_Y is hidden behind the rink boards.
-# ---------------------------------------------------------------------------
-PX_PER_FOOT = 0.186
-BASE_Y = 300
-BOARD_TOP = 272              # the rink is tall enough for the resurfacer to
-ICE_TOP = 276                # drive across the Gwaltney logo, which sits on the ice
-CLOCK_ZONE = (118, 60, 362, 214)     # no lit windows behind the digits and date
-# Where the team logo sits: "ice" = painted into the ice on the right, like a
-# rink logo (see-through, lying flat); "sky" = low in the sky over the bridge.
-LOGO_SPOT = "sky"
-LOGO_BOXES = {"ice": (356, 279, 468, 321), "sky": (404, 138, 468, 186)}
-LOGO_BOX = LOGO_BOXES[LOGO_SPOT]
-ICE_SQUASH = 0.62                   # how flat the logo lies on the ice
-ICE_OPACITY = {False: 0.62, True: 0.5}
-
-# (name, centre x, width, height in feet, depth: 0 = back (Arch St) .. 2 = front (Chestnut))
-# West to east, as seen from the south.
-BUILDINGS = [
-    ("one_commerce", -2, 18, 572, 1),     # 2005 Market
-    ("two_commerce", 17, 18, 572, 1),     # 2001 Market
-    ("dibona", 35, 18, 625, 1),           # 1901 Market
-    ("ctc", 55, 28, 1113, 0),             # Comcast Technology Center, 1800 Arch
-    ("bny", 73, 22, 792, 1),              # BNY Mellon Center, 1735 Market
-    ("comcast", 93, 26, 973, 0),          # Comcast Center, 1701 JFK
-    ("one_liberty", 112, 22, 945, 1),     # 1650 Market
-    ("city_hall", 152, 40, 548, 1),       # Broad & Market
-    ("two_liberty", 130, 18, 848, 2),     # 1601 Chestnut
-]
-
-_scene_cache = {}
 _overlay_cache = {}
-_windows_cache = {}
-
-
-def _top(feet):
-    return BASE_Y - feet * PX_PER_FOOT
 
 
 # ---------------------------------------------------------------------------
@@ -263,292 +210,15 @@ def date_line():
 
 def scene_key():
     """Anything that changes the painted background (face.py rebuilds it when
-    this changes): the logo arriving, and playoff windows."""
-    return (nhl.team_logo() is not None, _is_playoffs())
+    this changes): the logo arriving."""
+    return nhl.team_logo() is not None
 
 
 # ---------------------------------------------------------------------------
-# Drawing the skyline (2x layer, like every theme's scene)
+# The arena (2x layer, like every theme's scene)
 # ---------------------------------------------------------------------------
-def _rect(d, x0, y0, x1, y1, col):
-    S = SCALE
-    d.rectangle([x0 * S, y0 * S, x1 * S, y1 * S], fill=col)
-
-
-def _poly(d, pts, col):
-    S = SCALE
-    d.polygon([(x * S, y * S) for x, y in pts], fill=col)
-
-
-def _commerce(d, cx, w, top, col, crowns):
-    """Stepped setbacks up to a small diamond-topped crown."""
-    body = top + 16
-    _rect(d, cx - w / 2, body, cx + w / 2, BASE_Y, col)
-    _rect(d, cx - w / 2 + 2, body - 6, cx + w / 2 - 2, body, col)
-    _rect(d, cx - w / 2 + 4, body - 11, cx + w / 2 - 4, body - 6, col)
-    _poly(d, [(cx - 3.5, body - 11), (cx, top), (cx + 3.5, body - 11)], col)
-
-
-def _dibona(d, cx, w, top, col, crowns):
-    _rect(d, cx - w / 2, top + 6, cx + w / 2, BASE_Y, col)
-    _rect(d, cx - w / 2 + 3, top, cx + w / 2 - 3, top + 6, col)
-
-
-def _ctc(d, cx, w, top, col, crowns):
-    """Tall block with the lantern crown on top and the core just above it."""
-    lantern = 15
-    _rect(d, cx - w / 2, top + lantern, cx + w / 2, BASE_Y, col)
-    _rect(d, cx - w / 2 + 1.5, top + 2, cx + w / 2 - 1.5, top + lantern, col)
-    _rect(d, cx - w / 2 + 3, top, cx - w / 2 + 8, top + 2, col)          # the core, a floor proud
-    crowns.append(("lantern", (cx - w / 2 + 1.5, top + 2, cx + w / 2 - 1.5, top + lantern)))
-
-
-def _bny(d, cx, w, top, col, crowns):
-    """Stepped pyramid crown."""
-    body = top + 26
-    _rect(d, cx - w / 2, body, cx + w / 2, BASE_Y, col)
-    _rect(d, cx - w / 2 + 2.5, body - 5, cx + w / 2 - 2.5, body, col)
-    _rect(d, cx - w / 2 + 5, body - 9, cx + w / 2 - 5, body - 5, col)
-    pyr = [(cx - w / 2 + 5, body - 9), (cx, top), (cx + w / 2 - 5, body - 9)]
-    _poly(d, pyr, col)
-    crowns.append(("poly", pyr))
-
-
-def _comcast(d, cx, w, top, col, crowns):
-    """Tapers toward a flat top with softly rounded shoulders (the 'flash drive')."""
-    S = SCALE
-    tw = w * 0.84
-    _poly(d, [(cx - w / 2, BASE_Y), (cx - tw / 2, top + 4), (cx + tw / 2, top + 4), (cx + w / 2, BASE_Y)], col)
-    d.rounded_rectangle([(cx - tw / 2) * S, top * S, (cx + tw / 2) * S, (top + 10) * S], radius=int(3.5 * S), fill=col)
-    crowns.append(("line", (cx - tw / 2 + 2, top + 1.6, cx + tw / 2 - 2)))   # the LED row at the top
-
-
-def _liberty(d, cx, w, top, col, crowns, gables, spire):
-    """Gabled setbacks with straight edges up to a needle spire."""
-    span = BASE_Y - top
-    body = top + spire + gables * 5.2 + 2
-    _rect(d, cx - w / 2, body, cx + w / 2, BASE_Y, col)
-    y = body
-    outline = []
-    for i in range(gables):
-        hw = w / 2 * (1 - (i + 1) / (gables + 1.6))
-        h = 3.2
-        _rect(d, cx - hw, y - h, cx + hw, y, col)
-        g = [(cx - hw, y - h), (cx, y - h - hw * 0.85), (cx + hw, y - h)]
-        _poly(d, g, col)
-        outline.append(g)
-        y -= 5.2
-    _poly(d, [(cx - 0.9, y + 1), (cx, top), (cx + 0.9, y + 1)], col)
-    crowns.append(("gables", outline))
-    return span
-
-
-def _city_hall(d, cx, w, top, col, crowns):
-    """Wide building with mansard pavilions, square tower, clock stage, rounded
-    dome, and William Penn on top."""
-    bld = BASE_Y - 34
-    _rect(d, cx - w / 2, bld, cx + w / 2, BASE_Y, col)
-    for px in (-w / 2, -5, w / 2 - 9):
-        _poly(d, [(cx + px, bld), (cx + px + 2, bld - 7), (cx + px + 7, bld - 7), (cx + px + 9, bld)], col)
-    _rect(d, cx - 6, top + 36, cx + 6, bld, col)                 # tower
-    _rect(d, cx - 7.5, top + 24, cx + 7.5, top + 37, col)        # clock stage
-    S = SCALE
-    d.chord([(cx - 7) * S, (top + 15) * S, (cx + 7) * S, (top + 33) * S], 180, 360, fill=col)   # dome
-    _rect(d, cx - 2.4, top + 8, cx + 2.4, top + 17, col)          # drum
-    d.ellipse([(cx - 1.4) * S, top * S, (cx + 1.4) * S, (top + 2.8) * S], fill=col)  # William Penn
-    _poly(d, [(cx - 1.8, top + 8.5), (cx - 1.1, top + 2.4), (cx + 1.1, top + 2.4), (cx + 1.8, top + 8.5)], col)
-    crowns.append(("clock", (cx, top + 30.5, 4.0)))
-
-
-BRIDGE_TOWERS = (346, 452)
-BRIDGE_TOP = 214
-BRIDGE_DECK = 258
-
-
-def _cable_path():
-    """The main cables, screen px, west to east."""
-    a, b = BRIDGE_TOWERS
-    top = BRIDGE_TOP
-
-    def cable_y(x):
-        if x <= a:                          # side span, up from the anchorage, slight sag
-            f = (x - 314) / (a - 314)
-            return 248 + (top + 2 - 248) * f + math.sin(math.pi * f) * 3
-        if x <= b:                          # main span sags between the towers
-            u = (x - (a + b) / 2) / ((b - a) / 2)
-            return top + 2 + (1 - u * u) * 38
-        return top + 2 + (x - b) / 60 * 30  # heading off toward Camden
-
-    return [(float(x), cable_y(x)) for x in np.linspace(314, 490, 120)]
-
-
-def _bridge(d, col, night, c, lights):
-    """The Ben Franklin Bridge, broadside: Philadelphia anchorage, two towers,
-    the main cables and suspenders, the deck, and the cable lights."""
-    S = SCALE
-    deck = BRIDGE_DECK
-    _rect(d, 296, 246, 316, BASE_Y, col)                          # anchorage
-    _rect(d, 290, deck, 490, deck + 4, col)                        # deck + truss
-    top = BRIDGE_TOP
-    for tx in BRIDGE_TOWERS:
-        _poly(d, [(tx - 4.5, BASE_Y), (tx - 3, top + 3), (tx + 3, top + 3), (tx + 4.5, BASE_Y)], col)
-        _rect(d, tx - 4, top, tx + 4, top + 4, col)
-        _rect(d, tx - 3.5, top + 26, tx + 3.5, top + 29, col)     # strut
-    path = _cable_path()
-    d.line([(x * S, y * S) for x, y in path], fill=col, width=int(1.6 * S), joint="curve")
-    for x, y in path[::5]:
-        if y < deck - 1 and not any(abs(x - t) < 5 for t in BRIDGE_TOWERS):
-            d.line([(x * S, y * S), (x * S, deck * S)], fill=col, width=max(1, int(0.6 * S)))
-    if lights:
-        for x, y in path[::3]:
-            r = 0.75 * S
-            d.ellipse([x * S - r, y * S - r, x * S + r, y * S + r], fill=lights + (255,))
-
-
-_DRAWERS = {"one_commerce": _commerce, "two_commerce": _commerce, "dibona": _dibona, "ctc": _ctc,
-            "bny": _bny, "comcast": _comcast, "city_hall": _city_hall}
-
-
-def _building_rects():
-    """Body rectangle of each tower (for placing windows), screen px."""
-    out = []
-    for name, cx, w, feet, depth in BUILDINGS:
-        top = _top(feet)
-        if name == "city_hall":
-            out.append((cx - w / 2, BASE_Y - 30, cx + w / 2, BASE_Y - 4))
-            continue
-        crown = {"ctc": 18, "bny": 28, "comcast": 12, "one_liberty": 32, "two_liberty": 24,
-                 "dibona": 8, "one_commerce": 18, "two_commerce": 18}[name]
-        out.append((cx - w / 2, top + crown, cx + w / 2, BASE_Y - 3))
-    return out
-
-
-def _windows():
-    """Every window position (screen px), fixed - the same in the scene and
-    in the goal flash."""
-    if "w" in _windows_cache:
-        return _windows_cache["w"]
-    rng = random.Random(4)
-    cz = CLOCK_ZONE
-    wins = []
-    for x0, y0, x1, y1 in _building_rects():
-        y = y0 + 3
-        while y < y1 - 3:
-            x = x0 + 2
-            while x < x1 - 3:
-                inside_clock = cz[0] <= x <= cz[2] and cz[1] <= y <= cz[3]
-                if 0 <= x < WIDTH and not inside_clock and y < BOARD_TOP - 3 and rng.random() < WINDOW_CHANCE:
-                    wins.append((x, y))
-                x += 4
-            y += 5
-    _windows_cache["w"] = wins
-    return wins
-
-
-def _draw_crowns(d, crowns, colour, S):
-    for kind, data in crowns:
-        if kind == "lantern":
-            x0, y0, x1, y1 = data
-            d.rectangle([x0 * S, y0 * S, x1 * S, y1 * S], fill=colour + (255,))
-        elif kind == "poly":
-            pts = data
-            inset = [(pts[0][0] + 1.2, pts[0][1] - 0.3), (pts[1][0], pts[1][1] + 2.2), (pts[2][0] - 1.2, pts[2][1] - 0.3)]
-            d.polygon([(x * S, y * S) for x, y in inset], fill=colour + (255,))
-        elif kind == "line":
-            x0, y, x1 = data
-            d.line([(x0 * S, y * S), (x1 * S, y * S)], fill=colour + (255,), width=int(1.3 * S))
-        elif kind == "gables":
-            for g in data:
-                d.line([(x * S, y * S) for x, y in g], fill=colour + (255,), width=max(1, int(0.9 * S)))
-
-
-def _soft_glow(layer_rgba, colour, strength, blur):
-    """A glow built from the bright parts of `layer_rgba` (small, blurred,
-    scaled back up - cheap)."""
-    a = layer_rgba.split()[3]
-    small = a.resize((SW // 4, SH // 4), Image.BILINEAR).filter(ImageFilter.GaussianBlur(blur))
-    small = small.resize((SW, SH), Image.BILINEAR).point(lambda v: min(255, int(v * strength)))
-    g = Image.new("RGBA", (SW, SH), colour + (0,))
-    g.putalpha(small)
-    return g
-
-
-def scene(night_mode):
-    """2x background layer: skyline, bridge, rink, and the team logo."""
-    key = (bool(night_mode),) + scene_key()
-    cached = _scene_cache.get(key)
-    if cached is not None:
-        return cached
-    night = bool(night_mode)
-    c = _COLORS[night]
-    S = SCALE
-    lay = Image.new("RGBA", (SW, SH), (0, 0, 0, 0))
-    if night:
-        # the city's warm glow on the low sky behind the towers and the bridge
-        # (it's what makes black towers read against a black sky)
-        q = 4
-        glow = Image.new("L", (SW // q, SH // q), 0)
-        gd = ImageDraw.Draw(glow)
-        for x0, y0, x1, y1, v in ((-30, 150, 190, 360, 120), (120, 250, 320, 360, 60), (270, 215, 520, 360, 80)):
-            gd.ellipse([x0 * SCALE // q, y0 * SCALE // q, x1 * SCALE // q, y1 * SCALE // q], fill=v)
-        glow = glow.filter(ImageFilter.GaussianBlur(10)).resize((SW, SH), Image.BILINEAR)
-        gl = Image.new("RGBA", (SW, SH), (122, 48, 16, 0))
-        gl.putalpha(glow)
-        lay = Image.alpha_composite(lay, gl)
-    d = ImageDraw.Draw(lay)
-    crowns = []
-    for depth in (0, 1, 2):
-        for name, cx, w, feet, dep in BUILDINGS:
-            if dep != depth:
-                continue
-            col = (c["hall"] if name == "city_hall" else c["back"] if depth == 0 else c["front"]) + (255,)
-            top = _top(feet)
-            if name == "one_liberty":
-                _liberty(d, cx, w, top, col, crowns, gables=4, spire=9)
-            elif name == "two_liberty":
-                _liberty(d, cx, w, top, col, crowns, gables=3, spire=4)
-            else:
-                _DRAWERS[name](d, cx, w, top, col, crowns)
-    lights = c["cable_playoff"] if _is_playoffs() else c["cable_light"]
-    _bridge(d, c["bridge"] + (255,), night, c, lights)
-
-    # crowns: lit Flyers orange at night, an orange accent by day
-    crown_layer = Image.new("RGBA", (SW, SH), (0, 0, 0, 0))
-    cd = ImageDraw.Draw(crown_layer)
-    _draw_crowns(cd, [cr for cr in crowns if cr[0] != "clock"], c["crown"], S)
-    if night:
-        for kind, (cx, cy, r) in [cr for cr in crowns if cr[0] == "clock"]:
-            cd.ellipse([(cx - r) * S, (cy - r) * S, (cx + r) * S, (cy + r) * S], fill=c["clock"] + (255,))
-            cd.line([(cx * S, cy * S), (cx * S, (cy - r * 0.7) * S)], fill=(20, 14, 10, 255), width=max(1, int(0.9 * S)))
-            cd.line([(cx * S, cy * S), ((cx + r * 0.55) * S, (cy + r * 0.2) * S)], fill=(20, 14, 10, 255),
-                    width=max(1, int(0.9 * S)))
-        for x, y in _windows():
-            cd.rectangle([x * S, y * S, (x + 2) * S - 1, (y + 3) * S - 1], fill=c["window"] + (200,))
-        lay = Image.alpha_composite(lay, _soft_glow(crown_layer, (255, 130, 50), 1.5, 2.4))
-        # the cable lights get their own small glow
-    lay = Image.alpha_composite(lay, crown_layer)
-
-    # the rink along the bottom: boards with an orange kick plate, then ice
-    d = ImageDraw.Draw(lay)
-    _rect(d, 0, BOARD_TOP, WIDTH, ICE_TOP, c["boards"] + (255,))
-    _rect(d, 0, ICE_TOP - 1.6, WIDTH, ICE_TOP, ORANGE + (255,))
-    _rect(d, 0, ICE_TOP, WIDTH, HEIGHT, c["ice"] + (255,))
-    rng = random.Random(7)
-    for _ in range(16):
-        x0, y0 = rng.uniform(-20, WIDTH), rng.uniform(ICE_TOP + 3, HEIGHT - 2)
-        length, slope = rng.uniform(20, 70), rng.uniform(-0.08, 0.08)
-        d.line([(x0 * S, y0 * S), ((x0 + length) * S, (y0 + length * slope) * S)],
-               fill=c["ice_mark"] + (255,), width=max(1, int(0.7 * S)))
-
-    # the team logo in the sky
-    logo = nhl.team_logo()
-    if logo is not None:
-        lay = _paste_logo(lay, logo, night)
-
-    if len(_scene_cache) > 6:
-        _scene_cache.clear()
-    _scene_cache[key] = lay
-    return lay
+CENTER_LOGO_FEET = 27.0        # how wide the logo's painted at center ice
+CENTER_LOGO_INK = 0.80
 
 
 def _fit(img, box_w, box_h):
@@ -570,53 +240,56 @@ def _warm(im, night):
     return Image.merge("RGBA", (*rgb.split(), a)).filter(ImageFilter.GaussianBlur(0.6))
 
 
-def _shaped_logo(logo, night, scale=1):
-    """The logo as it appears in its spot: fitted, warmed, and - on the ice -
-    lying flat and partly see-through, like paint under the surface."""
-    x0, y0, x1, y1 = LOGO_BOX
-    im = _warm(_fit(logo, (x1 - x0) * scale, (y1 - y0) * scale), night)
-    if LOGO_SPOT == "ice":
-        im = im.resize((im.width, max(1, int(im.height * ICE_SQUASH))), Image.LANCZOS)
-        a = np.asarray(im.split()[3]).astype(np.float32) * ICE_OPACITY[bool(night)]
-        im.putalpha(Image.fromarray(a.astype(np.uint8)))
-    return im
+def _paint_center_ice(pic, logo):
+    """The team logo painted at center ice, lying flat, under the surface."""
+    x0, y0, _ = rink.spot(-CENTER_LOGO_FEET / 2, 0)
+    x1 = rink.spot(CENTER_LOGO_FEET / 2, 0)[0]
+    im = _warm(_fit(logo, 400, 400), True)
+    im = im.crop(im.getbbox() or (0, 0, im.width, im.height))
+    w = (x1 - x0) * 2
+    deep = CENTER_LOGO_FEET * im.height / im.width
+    top, bottom = rink.spot(0, deep / 2)[1], rink.spot(0, -deep / 2)[1]
+    flat = im.resize((max(1, int(w)), max(1, int((bottom - top) * 2))), Image.LANCZOS)
+    flat.putalpha(flat.getchannel("A").point(lambda v: int(v * CENTER_LOGO_INK)))
+    pic.paste(flat, (int(480 - flat.width / 2), int(top * 2)), flat)
 
 
-def _paste_logo(lay, logo, night):
-    S = SCALE
-    x0, y0, x1, y1 = LOGO_BOX
-    im = _shaped_logo(logo, night, S)
-    px = int((x0 + x1) / 2 * S - im.width / 2)
-    py = int((y0 + y1) / 2 * S - im.height / 2)
-    if night and LOGO_SPOT != "ice":
-        # a soft halo behind it, like a moon
-        a = Image.new("L", lay.size, 0)
-        a.paste(im.split()[3], (px, py))
-        lay = Image.alpha_composite(lay, _soft_glow(Image.merge("RGBA", (a, a, a, a)), (255, 150, 90), 1.2, 3.5))
-    lay.alpha_composite(im, (px, py))
-    return lay
+def _picture(name):
+    with Image.open(os.path.join(ASSETS, name)) as im:
+        pic = im.convert("RGB")
+    if pic.size != (SW, SH):
+        raise ValueError(f"{name} is the wrong size")
+    logo = nhl.team_logo()
+    if logo is not None:
+        try:
+            _paint_center_ice(pic, logo)
+        except Exception as e:
+            print(f"Couldn't paint the logo at center ice: {e}")
+    return pic
+
+
+def scene(night_mode):
+    return _picture("arena.png").convert("RGBA")
 
 
 # ---------------------------------------------------------------------------
-# Goal: the skyline and the ice light up red in waves that roll left to right
-# (like the arena's goal lights), the bridge's cable lights chase red, and the
-# logo in the sky pulses. The waves are a dozen pre-built red layers, laid on
-# with "lighter" - dark towers and ice go red, while the bright clock digits
-# and numbers in front stay exactly as they are.
+# The goal light: red waves through the building
 # ---------------------------------------------------------------------------
 GOAL_RED = (255, 38, 22)
-PULSE_STEPS = 6
 WAVE_PHASES = 12           # pre-built steps of one wave
 WAVE_PERIOD = 0.8          # seconds for a wave to roll past
 WAVE_LENGTH = 150.0        # px between wave crests
 GOAL_FADE_IN = 0.35
 GOAL_FADE_OUT = 1.6
+JUMP_EVERY = 0.24          # how fast the crowd's up and down
+# the scoreboard hangs in front of everything on the ice behind it
+BOARD = [[(96, 62), (113, 55), (367, 55), (384, 62), (384, 207), (367, 221), (113, 221), (96, 207)],
+         [(131, 29), (349, 29), (349, 57), (131, 57)]]
 _wave_cache = {}
 
 _goal_until = 0.0
 _goal_total = GOAL_SECONDS
-_last_us = {}
-SHOWCASE_GOAL_GAP = 8.0       # previewing with the knob: seconds between demo goals
+_last_score = {}
 
 
 def _start_goal(now, seconds=GOAL_SECONDS):
@@ -624,107 +297,26 @@ def _start_goal(now, seconds=GOAL_SECONDS):
     _goal_until, _goal_total = now + seconds, seconds
 
 
-def _watch_score(now):
-    """Start the celebration when the Flyers' score goes up (not on the first
-    reading - a radio switched on mid-game shouldn't celebrate)."""
+def _new_goals(now):
+    """Goals since the last look at the (delayed) score: (the Flyers', theirs).
+    Not on the first reading - a radio switched on mid-game shouldn't celebrate."""
     g = _current_game(now)
-    if g is None or g.get("us") is None:
-        return
-    if g.get("state") not in nhl.LIVE_STATES + nhl.FINAL_STATES:
-        return
-    prev = _last_us.get(g["id"])
-    if prev is not None and g["us"] > prev:
-        _start_goal(now)
-    _last_us[g["id"]] = g["us"]
+    if g is None or g.get("us") is None or g.get("them") is None or g.get("state") not in nhl.LIVE_STATES + nhl.FINAL_STATES:
+        return 0, 0
+    prev, new = _last_score.get(g["id"]), (g["us"], g["them"])
+    _last_score[g["id"]] = new
+    return (0, 0) if prev is None else (max(0, new[0] - prev[0]), max(0, new[1] - prev[1]))
 
 
-_BRIDGE_BOX = (300, 200, WIDTH, 262)       # the area the chase is drawn in (screen px)
-
-
-def _draw_bridge_chase(frame, now):
-    x0, y0, x1, y1 = _BRIDGE_BOX
-    tile = Image.new("RGBA", (x1 - x0, y1 - y0), (0, 0, 0, 0))
-    d = ImageDraw.Draw(tile)
-    path = _cable_path()[::3]
-    n = len(path)
-    head = (now * 0.9) % 1.0                 # a sweep a little over once a second
-    for i, (x, y) in enumerate(path):
-        dist = min(abs(i / n - head), 1 - abs(i / n - head))
-        k = 0.35 + 0.65 * math.exp(-(dist * 9) ** 2)
-        r = 1.0 + 0.5 * k
-        d.ellipse([x - x0 - r, y - y0 - r, x - x0 + r, y - y0 + r], fill=GOAL_RED + (int(255 * k),))
-    glow = tile.filter(ImageFilter.GaussianBlur(2.2))
-    glow.putalpha(glow.split()[3].point(lambda v: min(255, v * 2)))
-    frame.paste(glow, (x0, y0), glow)
-    frame.paste(tile, (x0, y0), tile)
-
-
-def _logo_pulses():
-    """The logo's red goal-light glow at a few brightness steps (screen px)."""
-    logo = nhl.team_logo()
-    key = ("pulse", logo is not None)
-    if key in _overlay_cache:
-        return _overlay_cache[key]
-    steps = []
-    if logo is not None:
-        x0, y0, x1, y1 = LOGO_BOX
-        pad = 22
-        im = _fit(logo, x1 - x0, y1 - y0)
-        if LOGO_SPOT == "ice":
-            im = im.resize((im.width, max(1, int(im.height * ICE_SQUASH))), Image.LANCZOS)
-        box = Image.new("L", (x1 - x0 + pad * 2, y1 - y0 + pad * 2), 0)
-        box.paste(im.split()[3], (pad + (x1 - x0 - im.width) // 2, pad + (y1 - y0 - im.height) // 2))
-        glow = box.filter(ImageFilter.GaussianBlur(7)).point(lambda v: min(255, v * 3))
-        for i in range(1, PULSE_STEPS + 1):
-            t = Image.new("RGBA", box.size, GOAL_RED + (0,))
-            t.putalpha(glow.point(lambda v, k=i / PULSE_STEPS: int(v * k)))
-            steps.append(t)
-    _overlay_cache[key] = steps
-    return steps
-
-
-def _goal_mask():
-    """How strongly each pixel takes the red (0..1, screen px): the towers and
-    the bridge fully, the boards and the ice a little less. Cached."""
-    if "mask" in _wave_cache:
-        return _wave_cache["mask"]
-    S = SCALE
-    m = Image.new("L", (SW, SH), 0)
-    d = ImageDraw.Draw(m)
-    crowns = []
-    for name, cx, w, feet, dep in BUILDINGS:
-        top = _top(feet)
-        if name == "one_liberty":
-            _liberty(d, cx, w, top, 255, crowns, gables=4, spire=9)
-        elif name == "two_liberty":
-            _liberty(d, cx, w, top, 255, crowns, gables=3, spire=4)
-        else:
-            _DRAWERS[name](d, cx, w, top, 255, crowns)
-    _bridge(d, 235, True, _COLORS[True], None)
-    _rect(d, 0, BOARD_TOP, WIDTH, ICE_TOP, 210)
-    _rect(d, 0, ICE_TOP, WIDTH, HEIGHT, 165)
-    small = np.asarray(m.reduce(S), dtype=np.float32) / 255.0
-    rows = np.flatnonzero(small.max(axis=1) > 0.02)
-    y0 = int(rows[0]) if rows.size else 0
-    _wave_cache["mask"] = (y0, small[y0:])
-    return _wave_cache["mask"]
-
-
-def _wave_layer(i):
-    """Red light for wave step i (RGB, black where there's no light)."""
-    key = ("wave", i)
-    if key in _wave_cache:
-        return _wave_cache[key]
-    y0, mask = _goal_mask()
-    h, w = mask.shape
-    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-    # crests roll left to right, leaning a little so they read as waves, not bars
-    u = (xx + (h - yy) * 0.45) / WAVE_LENGTH - i / WAVE_PHASES
-    crest = (0.5 + 0.5 * np.cos(u * 2 * math.pi)) ** 2
-    k = mask * (0.34 + 0.66 * crest)
-    rgb = (k[..., None] * np.array(GOAL_RED, dtype=np.float32)).clip(0, 255).astype(np.uint8)
-    _wave_cache[key] = Image.fromarray(rgb, "RGB")
-    return _wave_cache[key]
+def _goals_on_the_way(now):
+    """Goals the NHL has already told us about that the goal delay is still
+    holding back: [(when it's due, 0 Flyers / 1 them, a name for it)]."""
+    delay, out = _goal_delay(now), []
+    for (_, _, a), (seen, _, b) in zip(_history, _history[1:]):
+        for team, k in enumerate(("us", "them")):
+            if a.get(k) is not None and b.get(k) is not None and b[k] > a[k]:
+                out.append((seen + delay, team, (b.get("id"), k, b[k])))
+    return out
 
 
 def _goal_envelope(left, total):
@@ -736,53 +328,56 @@ def _goal_envelope(left, total):
     return k
 
 
-def _draw_goal_waves(frame, now, level):
-    y0, mask = _goal_mask()
-    i = int((now / WAVE_PERIOD) % 1.0 * WAVE_PHASES) % WAVE_PHASES
-    layer = _wave_layer(i)
-    q = round(level * 8) / 8.0               # a few fade steps (keeps unchanged frames identical)
+def _board_mask():
+    if "board" not in _wave_cache:
+        m = Image.new("L", (WIDTH * 2, HEIGHT * 2), 0)
+        d = ImageDraw.Draw(m)
+        for shape in BOARD:
+            d.polygon([(x * 2, y * 2) for x, y in shape], fill=255)
+        _wave_cache["board"] = m.reduce(2)
+    return _wave_cache["board"]
+
+
+def _wave_mask():
+    """How strongly each pixel takes the red: the crowd fully, the ice and the roof less, the scoreboard not at all."""
+    if "mask" not in _wave_cache:
+        m = np.ones((HEIGHT, WIDTH), dtype=np.float32)
+        m[:28] = 0.35
+        ice = Image.new("L", (WIDTH, HEIGHT), 0)
+        ImageDraw.Draw(ice).polygon([rink.spot(*p)[:2] for p in rink._lap(0.01)], fill=255)
+        m[np.asarray(ice) > 0] = 0.38
+        _wave_cache["mask"] = m * (1.0 - np.asarray(_board_mask(), dtype=np.float32) / 255.0)
+    return _wave_cache["mask"]
+
+
+def _wave_layer(i):
+    """Red light for wave step i (RGB, black where there's no light)."""
+    key = ("wave", i)
+    if key not in _wave_cache:
+        yy, xx = np.mgrid[0:HEIGHT, 0:WIDTH].astype(np.float32)
+        u = (np.abs(xx - WIDTH / 2) + (HEIGHT - yy) * 0.45) / WAVE_LENGTH - i / WAVE_PHASES
+        k = _wave_mask() * (0.30 + 0.70 * (0.5 + 0.5 * np.cos(u * 2 * math.pi)) ** 2)
+        _wave_cache[key] = Image.fromarray((k[..., None] * np.array(GOAL_RED, dtype=np.float32)).clip(0, 255).astype(np.uint8), "RGB")
+    return _wave_cache[key]
+
+
+def _goal_light(now, level):
+    """The red light over the whole screen right now, or None."""
+    q = round(level * 8) / 8.0               # a few fade steps
     if q <= 0:
-        return
+        return None
+    layer = _wave_layer(int((now / WAVE_PERIOD) % 1.0 * WAVE_PHASES) % WAVE_PHASES)
     if q < 1.0:
-        g = _wave_cache.get(("gray", q))
-        if g is None:
-            g = _wave_cache[("gray", q)] = Image.new("RGB", layer.size, (int(255 * q),) * 3)
-        layer = ImageChops.multiply(layer, g)
-    box = (0, y0, WIDTH, y0 + layer.height)
-    frame.paste(ImageChops.lighter(frame.crop(box), layer), box)
-
-
-def _draw_logo_pulse(frame, now, night=False):
-    steps = _logo_pulses()
-    if not steps:
-        return
-    phase = (now * 1.5) % 1.0
-    level = 1.0 - abs(phase * 2 - 1) ** 0.6
-    i = int(round(level * PULSE_STEPS))
-    if i > 0:
-        t = steps[i - 1]
-        frame.paste(t, (LOGO_BOX[0] - 22, LOGO_BOX[1] - 22), t)
-        # the logo itself stays on top of its glow
-        logo = nhl.team_logo()
-        x0, y0, x1, y1 = LOGO_BOX
-        im = _logo_small(logo, night)
-        frame.paste(im, (x0 + (x1 - x0 - im.width) // 2, y0 + (y1 - y0 - im.height) // 2), im)
-
-
-def _logo_small(logo, night=False):
-    key = ("small", id(logo), bool(night))
-    if key not in _overlay_cache:
-        _overlay_cache[key] = _shaped_logo(logo, night)
-    return _overlay_cache[key]
+        layer = ImageChops.multiply(layer, Image.new("RGB", layer.size, (int(255 * q),) * 3))
+    return layer
 
 
 # ---------------------------------------------------------------------------
 # Intermission: the ice resurfacer (a generic one - no brand on it, the team
-# logo on its tank) is the countdown. It starts at the right edge when the
-# period ends and reaches the left edge at puck drop, leaving glossy fresh ice
-# behind it; the date line counts down the time too.
+# logo on its tank) is the countdown.
 # ---------------------------------------------------------------------------
 _RESURFACER_W, _RESURFACER_H = 60, 33
+MACHINE_FEET = 18.5            # its length on the ice (a real one's 14 - it's drawn a little big, like the players)
 
 
 def _intermission_left(g, now):
@@ -849,54 +444,170 @@ def _get_resurfacer():
     return spr
 
 
-class Resurfacer:
-    """Where the resurfacer is (0 = just starting at the right edge, 1 = at
-    the left edge: puck drop), and the glossy ice it leaves."""
-    START_X = WIDTH - _RESURFACER_W - 2
-    END_X = 2
+def _machine_picture(width, height, right):
+    key = ("machine", width, height, right, nhl.team_logo() is not None)
+    if key not in _overlay_cache:
+        im = _get_resurfacer().resize((width, height), Image.LANCZOS)
+        if right:
+            im = im.transpose(Image.FLIP_LEFT_RIGHT)
+        _overlay_cache[key] = im
+    return _overlay_cache[key]
+
+
+# ---------------------------------------------------------------------------
+# The panel over the clock: time left in the period, and shots
+# ---------------------------------------------------------------------------
+PANEL = (136, 33, 344, 52)
+PANEL_PT = 16
+PANEL_COLOUR = (255, 158, 92)
+
+
+def _panel_picture(left, right, bright=1.0):
+    """Two short pieces of text, one at each end of the panel (or one in the middle)."""
+    key = ("panel", left, right, bright)
+    old = _overlay_cache.get("panel")
+    if old is not None and old[0] == key:
+        return old[1]
+    k, w, h = 4, PANEL[2] - PANEL[0], PANEL[3] - PANEL[1]
+    font = _overlay_cache.get("panel font")
+    if font is None:
+        font = _overlay_cache["panel font"] = ImageFont.truetype(FONT, PANEL_PT * k)
+    m = Image.new("L", (w * k, h * k), 0)
+    d = ImageDraw.Draw(m)
+    if left and right:
+        d.text((9 * k, h * k / 2), left, font=font, fill=255, anchor="lm", stroke_width=1)
+        d.text(((w - 9) * k, h * k / 2), right, font=font, fill=255, anchor="rm", stroke_width=1)
+    else:
+        d.text((w * k / 2, h * k / 2), left or right, font=font, fill=255, anchor="mm", stroke_width=1)
+    m = m.reduce(k)
+    glow = m.filter(ImageFilter.GaussianBlur(2.2)).point([min(255, int(v * 0.55 * bright)) for v in range(256)])
+    _overlay_cache["panel"] = (key, (m.point([int(v * bright) for v in range(256)]), glow))
+    return _overlay_cache["panel"][1]
+
+
+def _clock_left(g, now):
+    """The period clock as text, run on between readings, or None if it isn't known."""
+    if g.get("source") == "backup" or g.get("intermission") or g.get("period_type") == "SO":
+        return None
+    try:
+        mm, ss = str(g.get("clock") or "").split(":")
+        left = int(mm) * 60 + int(ss)
+    except ValueError:
+        return None
+    gone = now - _goal_delay(now) - (g.get("updated") or now)
+    if g.get("clock_running"):
+        left -= max(0.0, min(CLOCK_COASTS, gone))
+    left = int(max(0, left))
+    return "%d:%02d" % (left // 60, left % 60)
+
+
+def _panel_text(g, now):
+    """What the panel says about a real game: (left, right)."""
+    if g is None:
+        return "", ""
+    shots = "SHOTS %d-%d" % (g["shots_us"], g["shots_them"]) if g.get("shots_us") is not None and g.get("shots_them") is not None else ""
+    state = g.get("state")
+    if state in nhl.FINAL_STATES:
+        won = (g.get("us") or 0) > (g.get("them") or 0)
+        return ("FLYERS WIN" if won and nhl.TEAM == "PHI" else "FINAL"), shots
+    if state in nhl.LIVE_STATES:
+        if now - (g.get("updated") or now) > SCORE_STALE:
+            return "", ""
+        return shots, _clock_left(g, now) or ("SHOOTOUT" if g.get("period_type") == "SO" else "")
+    left = int(g["start_ts"] - now)
+    if left <= 0:
+        return "PUCK DROP", ""
+    return "PUCK DROP", ("%d:%02d:%02d" % (left // 3600, left // 60 % 60, left % 60) if left >= 3600 else "%d:%02d" % (left // 60, left % 60))
+
+
+# ---------------------------------------------------------------------------
+# Everything on the ice, laid under the face's own numbers
+# ---------------------------------------------------------------------------
+TOP = 200                      # the first row anything on the ice reaches
+# Previewing with the knob on a quiet day, the whole evening goes by in a minute and a half
+PREVIEW = (("warm", 12.0), ("play", 46.0), ("break", 32.0))
+PREVIEW_GOAL = 34.0            # seconds into the preview's play
+
+
+class Ice:
+    """The rink with whatever's on it. The face is taken apart once each time it
+    changes - its numbers, needle and name go back on top - so the players pass
+    behind the scale and it's always readable."""
 
     def __init__(self):
-        self.ended_at = None           # when the last intermission finished (fresh ice fades)
-        self.was_on = False
-        self.preview_t0 = None
+        self.ready = False
+        self.face_key = None
+        self.building = None
 
-    def progress(self, now):
-        g = _current_game(now)
-        left = _intermission_left(g, now)
-        if left is not None:
-            total = max(INTERMISSION_SECONDS, left)
-            return 1.0 - left / total
-        if _theme_forced("flyers"):
-            if self.preview_t0 is None:
-                self.preview_t0 = now
-            return ((now - self.preview_t0) % PREVIEW_INTERMISSION) / PREVIEW_INTERMISSION
-        self.preview_t0 = None
-        return None
+    def _build(self, had_logo):
+        """The bare building, off the drawing loop: at rest and with the crowd up."""
+        try:
+            from radio import face
+            from radio.gfx import draw_linen_texture
+            out = []
+            for name in ("arena.png", "arena_up.png"):
+                pic = draw_linen_texture(_picture(name), opacity=22)
+                out.append(face.apply_edge_light(pic.reduce(2), 1.0))
+            moved = ImageChops.difference(*out).convert("L").point(lambda v: 255 if v > 3 else 0)
+            m = np.array(moved)
+            m[np.asarray(_board_mask()) > 0] = 0
+            self.rest, self.up = out
+            self.jump = Image.fromarray(m).filter(ImageFilter.MaxFilter(3))
+            self.board = _board_mask().crop((0, TOP, WIDTH, HEIGHT))
+            self.had_logo, self.face_key = had_logo, None
+            _wave_mask()
+            for i in range(WAVE_PHASES):
+                _wave_layer(i)
+                time.sleep(0.02)
+            self.ready = True
+        except Exception:
+            print(f"Couldn't get the ice ready:\n{traceback.format_exc(limit=4)}")
+        finally:
+            self.building = None
 
-    def draw(self, frame, night_mode, now):
-        p = self.progress(now)
-        if p is None:
-            if self.was_on:
-                self.ended_at = now
-            self.was_on = False
-        else:
-            self.was_on = True
-        # glossy fresh ice: behind it while it works, then fading after puck drop
-        if p is not None:
-            x = self.START_X + (self.END_X - self.START_X) * p
-            gloss_from, fade = int(x + _RESURFACER_W - 6), 1.0
-        elif self.ended_at is not None and now - self.ended_at < FRESH_ICE_FADE:
-            x, gloss_from, fade = None, 0, 1.0 - (now - self.ended_at) / FRESH_ICE_FADE
-        else:
-            return
-        if gloss_from < WIDTH and fade > 0.01:
-            h = HEIGHT - ICE_TOP - 1
-            sheen = Image.new("RGBA", (WIDTH - max(0, gloss_from), h),
-                              ((88, 108, 126) if night_mode else (255, 255, 255)) + (int((90 if night_mode else 120) * fade),))
-            frame.paste(sheen, (max(0, gloss_from), ICE_TOP + 1), sheen)
-        if x is not None:
-            spr = _get_resurfacer()
-            frame.paste(spr, (int(round(x)), HEIGHT - _RESURFACER_H - 1), spr)
+    def get_ready(self):
+        logo = nhl.team_logo() is not None
+        if (not self.ready or self.had_logo != logo) and self.building is None:
+            self.building = threading.Thread(target=self._build, args=(logo,), daemon=True, name="flyers-ice")
+            self.building.start()
+        return self.ready
+
+    def _take_apart(self, face):
+        """What the face puts over the bare ice (see themes.daytona._face_over)."""
+        from themes.daytona import _face_over
+        bare = np.asarray(self.rest.crop((0, TOP, WIDTH, HEIGHT)))
+        # the dial's lamp may be a hair up or down: match it, or the whole rink would count as "different"
+        a, b = float(face[96:, 150:200].mean()), float(bare[96:, 150:200].mean())
+        k = a / b if b > 1 and 0.6 < a / b < 1.2 else 1.0
+        dim = [min(255, int(v * k + 0.5)) for v in range(256)] * 3
+        self.dim = None if abs(k - 1) < 0.004 else dim
+        self.base = Image.fromarray(bare) if self.dim is None else Image.fromarray(bare).point(dim)
+        self.over = _face_over(face, np.asarray(self.base, dtype=np.int16))
+
+    def draw(self, frame, paint, light=None, jump=False):
+        """paint(picture) puts things on the ice (its rows start at TOP)."""
+        box = (0, TOP, WIDTH, HEIGHT)
+        face = np.asarray(frame.crop(box))
+        key = zlib.crc32(face[::3].tobytes())
+        if key != self.face_key:
+            self._take_apart(face)
+            self.face_key = key
+        pic = self.base.copy()
+        if jump:
+            pic.paste(self.up.crop(box), (0, 0), self.jump.crop(box))
+            upper = (0, 0, WIDTH, TOP)
+            frame.paste(self.up.crop(upper), (0, 0), self.jump.crop(upper))
+        if light is not None:
+            pic = ImageChops.lighter(pic, light.crop(box))
+            upper = (0, 0, WIDTH, TOP)
+            frame.paste(ImageChops.lighter(frame.crop(upper), light.crop(upper)), (0, 0))
+        paint(pic)
+        pic.paste(self.base, (0, 0), self.board)              # the scoreboard's in front
+        flat = np.array(pic).reshape(-1, 3)
+        hard, colour, soft, add, mul = self.over
+        flat[soft] = np.clip((add + mul * flat[soft]) >> 8, 0, 255)
+        flat[hard] = colour
+        frame.paste(Image.fromarray(flat.reshape(HEIGHT - TOP, WIDTH, 3)), (0, TOP))
 
 
 # ======================================================================
@@ -918,50 +629,172 @@ BOOT_TOUCH_SECONDS = 1.3
 
 
 def boot_touch(decor, at, night_mode):
-    """The bridge lights chase red once (just the chase - no GOAL! line)."""
-    decor.boot_chase_until = at + 1.2
+    """The goal lights flash once (no GOAL! line)."""
+    decor.lamps_until = at + 1.2
+
+
+def _light_goal_lamp(frame, end, top=0):
+    """A red goal light, up on the glass behind a net (end: -1 left, 1 right)."""
+    key = "goal lamp"
+    if key not in _overlay_cache:
+        t = Image.new("RGB", (84, 60), 0)
+        d = ImageDraw.Draw(t)
+        d.ellipse([29, 17, 55, 43], fill=(255, 30, 20))
+        t = t.filter(ImageFilter.GaussianBlur(8))
+        ImageDraw.Draw(t).ellipse([39, 27, 45, 33], fill=(255, 130, 96))
+        _overlay_cache[key] = t
+    t = _overlay_cache[key]
+    x, y, _ = rink.spot(end * 103, 0, 10)
+    x, y = int(x) - 42, int(y) - 30 - top
+    box = (x, max(0, y), x + 84, y + 60)
+    frame.paste(ImageChops.lighter(frame.crop(box), t.crop((0, max(0, -y), 84, 60))), box)
 
 
 class Decor:
-    """Game-day animations: the intermission resurfacer and the goal."""
+    """Game day: the teams, the goal, the resurfacer and the panel over the clock."""
 
     def __init__(self):
         self.gust = Gust([("confetti", (247, 73, 2)), ("confetti", (24, 24, 26)), ("confetti", (250, 250, 246)), ("streamer", (247, 73, 2)), ("streamer", (24, 24, 26))])      # blows across the screen - and the one thing over album art
-        self.resurfacer = Resurfacer()
-        self.boot_chase_until = 0.0     # boot: the bridge lights chase red once
-        self.warmed = False
+        self.ice = Ice()
+        self.game = rink.Game()
+        self.kits = self.kits_for = None
+        self.lamps_until = 0.0          # boot: the goal lights flash once
+        self.last = 0.0                 # when the ice was last drawn
+        self.preview_t0 = None
+        self.break_over = None          # when the last intermission finished (the fresh ice fades)
+        self.scene = None
 
     def busy(self):
         """The goal celebration needs full speed (the rest moves slowly)."""
         now = time.time()
-        return now < _goal_until or now < self.boot_chase_until
+        return now < _goal_until or now < self.lamps_until
 
-    def showcase(self, now):
-        """Previewing with the knob: a goal every so often while the
-        resurfacer does its laps (the date line stays as it is)."""
-        g = _current_game(now)
-        if g is not None and g.get("us") is not None:
-            return                    # a real game on: only real goals (no fake GOAL! on the date line)
-        if now > _goal_until + SHOWCASE_GOAL_GAP:
-            _start_goal(now)
+    def fps(self):
+        if self.scene in ("warm", "play", "won"):
+            return PLAY_FPS
+        return (PLAY_FPS if self.preview_t0 is not None else MACHINE_FPS) if self.scene == "break" else 0
+
+    def hold_face(self):
+        """While they skate the main loop keeps the face it already built, but for real
+        changes (the minute, the score) - rebuilding it is what would make them hitch."""
+        return self.scene in ("warm", "play", "won")
+
+    def _dress(self, us, them, home):
+        if self.kits_for != (us, them, home):
+            self.kits_for = (us, them, home)
+            self.kits = (rink.sweater(us, home), rink.sweater(them, not home))
+            threading.Thread(target=rink.warm_up_pictures, args=(self.kits, lambda: time.sleep(0.02)), daemon=True, name="sweaters").start()
+
+    def _what(self, now, g):
+        """What's going on: (scene, how far through an intermission it is, panel text)."""
+        state = g.get("state") if g else None
+        real = g is not None and (state in nhl.LIVE_STATES + nhl.FINAL_STATES or g["start_ts"] - now < 3600)
+        if not real and _theme_forced(NAME):
+            if self.preview_t0 is None:
+                self.preview_t0 = now
+            t = (now - self.preview_t0) % sum(s for _, s in PREVIEW)
+            for name, secs in PREVIEW:
+                if t < secs:
+                    break
+                t -= secs
+            if name == "play":
+                to_go = PREVIEW_GOAL - t
+                whole = int((now - self.preview_t0) // sum(s for _, s in PREVIEW))
+                self.game.goals_coming([(self.game.t + to_go, 0, ("preview", whole))] if to_go > -1 else [])
+                if -0.5 < to_go <= 0 and now > _goal_until:
+                    _start_goal(now, 9.0)
+                left = int(522 - t)
+                return name, None, ("SHOTS 24-19", "%d:%02d" % (left // 60, left % 60))
+            return name, t / secs, (("PREVIEW", "") if name == "warm" else ("SHOTS 26-19", ""))
+        self.preview_t0 = None
+        if g is None:
+            return "play", None, ("", "")
+        text = _panel_text(g, now)
+        if state in nhl.FINAL_STATES:
+            return ("won" if (g.get("us") or 0) > (g.get("them") or 0) else "empty"), None, text
+        if state in nhl.LIVE_STATES:
+            left = _intermission_left(g, now)
+            if left is not None:
+                return "break", 1.0 - left / max(INTERMISSION_SECONDS, left), text
+            return "play", None, text
+        return "warm", None, text
 
     def draw(self, frame, night_mode, t, dt):
         now = time.time()
-        if not self.warmed:
-            # build the goal light's layers in the background now, so the first
-            # goal of the night doesn't stutter while they're made
-            self.warmed = True
-            threading.Thread(target=lambda: [_wave_layer(i) for i in range(WAVE_PHASES)], daemon=True).start()
-        _watch_score(now)
-        self.resurfacer.draw(frame, night_mode, now)
-        if now < _goal_until:
-            _draw_goal_waves(frame, now, _goal_envelope(_goal_until - now, _goal_total))
-            _draw_bridge_chase(frame, now)
-            _draw_logo_pulse(frame, now, night_mode)
-        elif now < self.boot_chase_until:
-            _draw_bridge_chase(frame, now)
+        g = _current_game(now)
+        ours, theirs = _new_goals(now)
+        if ours:
+            _start_goal(now)
+        scene_was = self.scene
+        self.scene, through, text = self._what(now, g)
+        step = min(0.2, max(0.0, now - self.last))
+        self.last = now
+        game = self.game
+        if self.preview_t0 is None:
+            game.goals_coming([(game.t + due - now, team, name) for due, team, name in _goals_on_the_way(now)])
+            game.way = -1 if ((g or {}).get("period") or 1) % 2 == 0 else 1            # they change ends each period
+            if self.scene == "play":
+                for team, n in enumerate((ours, theirs)):
+                    if n and not (game.scored and game.scored[1] == team) and not (game.flight and game.flight[4] == "goal"):
+                        game.goal_now(team)
+        self._dress(nhl.TEAM, (g or {}).get("opponent") or "BOS", (g or {}).get("home", True))
+        if self.scene != scene_was:
+            if self.scene == "play" and scene_was not in (None, "play"):
+                game.reset()
+            if scene_was == "break":
+                self.break_over = now
+        lit = now < _goal_until
+        light = _goal_light(now, _goal_envelope(_goal_until - now, _goal_total)) if lit else None
+        if self.ice.get_ready():
+            self.ice.draw(frame, lambda pic: self._paint(pic, now, step, through, lit), light, lit and int(now / JUMP_EVERY) % 2 == 0)
+        self._panel(frame, now, text, lit)
         self.gust.maybe_start(now)
         self.gust.draw(frame, night_mode, now)
+
+    def _paint(self, pic, now, step, through, lit):
+        """Whatever's on the ice, onto the screen's rows from TOP down."""
+        game = self.game
+        shine = None
+        if self.scene == "break":
+            shine = rink.fresh_ice(through), 1.0
+        elif self.break_over is not None and now - self.break_over < FRESH_ICE_FADE:
+            shine = rink.fresh_ice(1.0), 1.0 - (now - self.break_over) / FRESH_ICE_FADE
+        if shine is not None:
+            mask, k = shine
+            k = round(k * 12) / 12.0
+            if k > 0:
+                glossy = ImageChops.screen(pic, Image.new("RGB", pic.size, tuple(int(v * k) for v in (52, 60, 72))))
+                pic.paste(glossy, (0, 0), mask.crop((0, TOP, WIDTH, HEIGHT)))
+        if self.scene == "break":
+            x, y, dx, dy = rink.machine_at(through)
+            sx, sy, px = rink.spot(x, y)
+            w = max(8, int(round(max(0.42, abs(dx)) * MACHINE_FEET * px)))
+            h = max(6, int(round(MACHINE_FEET * px * _RESURFACER_H / _RESURFACER_W * 1.05)))
+            im = _machine_picture(w, h, dx > 0)
+            pic.paste(im, (int(round(sx - w / 2)), int(round(sy - TOP - h * 0.86))), im)
+        elif self.scene in ("warm", "play", "won"):
+            if self.scene == "warm":
+                game.warm_up(step)
+            elif self.scene == "won":
+                game.salute(step)
+            else:
+                game.step(step)
+            if (lit or game.scored is not None and game.t - game.scored[0] < 6) and int(now * 4) % 2 == 0:
+                team = game.scored[1] if game.scored else 0
+                _light_goal_lamp(pic, game.attack(team), TOP)
+            game.draw(pic, self.kits, TOP, (0,) if self.scene == "won" else (0, 1))
+        if now < self.lamps_until and int(now * 5) % 2 == 0:
+            _light_goal_lamp(pic, -1, TOP)
+            _light_goal_lamp(pic, 1, TOP)
+
+    def _panel(self, frame, now, text, lit):
+        bright = 1.0
+        if lit:
+            text, bright = ("GOAL!   GOAL!   GOAL!", ""), (1.0 if int(now * 2.5) % 2 == 0 else 0.35)
+        if text[0] or text[1]:
+            letters, glow = _panel_picture(text[0], text[1], bright)
+            frame.paste(ORANGE, PANEL, glow)
+            frame.paste(PANEL_COLOUR, PANEL, letters)
 
 
 STICK_DROP = 16          # how far below the other needles the stick sits (px) - keeps the knob clear of the number

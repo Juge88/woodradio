@@ -208,6 +208,13 @@ def hold_face(decor):
     return bool(callable(h) and h())
 
 
+def decor_fps(decor):
+    """How many frames a second a theme's quiet, all-the-time motion wants (the Flyers' game),
+    or 0 for the face's own resting speed."""
+    f = getattr(decor, "fps", None)
+    return f() if callable(f) else 0
+
+
 def draw_gust(decor, frame, night_mode, now):
     """While music plays, a theme's gust is the only thing drawn over the album
     art (see themes/gust.py). Themes without one draw nothing there."""

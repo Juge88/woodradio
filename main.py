@@ -732,7 +732,10 @@ def main_loop():
             if now_ts < _busy_until:
                 _frame_budget = TARGET_FRAME_SECONDS
             else:
-                _frame_budget = 1.0 / max(PLAYING_FPS if is_playing else IDLE_FPS, _wx.fps())   # rain falls at 10
+                _theme_fps = 0 if is_playing else max(
+                    [themes.decor_fps(decor) for theme, decor in theme_decor
+                     if theme is _look_owner and theme.NAME in _showing] or [0])       # the Flyers' game: 10
+                _frame_budget = 1.0 / max(PLAYING_FPS if is_playing else IDLE_FPS, _wx.fps(), _theme_fps)   # rain falls at 10
             _frame_elapsed = time.time() - now_ts
             _wait = _frame_budget - _frame_elapsed
             if _frame_budget <= TARGET_FRAME_SECONDS:
