@@ -205,6 +205,10 @@ def player_picture(kit, view, pose, flip, px):
 # The game
 # ----------------------------------------------------------------------
 ROLES = ("C", "LW", "RW", "LD", "RD", "G")
+SHORT = ("C", "LD", "LW", "RD", "RW", "X")       # who's on when there aren't five of them; X is the extra one for a pulled goalie
+FIVE = (5, True, 5, True)                       # our skaters, our goalie in, theirs, their goalie in
+GATE = 39.2                                     # where they come and go: the far boards, behind the scoreboard
+STEER = 9.0                                     # how long before a real play they start working towards it
 TOP_SPEED, PUSH = 21.0, 30.0                    # feet a second, and how hard they can turn or stop
 SETUP = 9.0                                     # how long before a goal its play starts coming together
 DOTS = [(0, 0), (-69, 22), (-69, -22), (69, 22), (69, -22), (-20, 22), (-20, -22), (20, 22), (20, -22)]
@@ -236,6 +240,7 @@ class Player:
         self.stride = random.random() * 3
         self.view = "goalie" if role == "G" else "side"
         self.drift = random.uniform(0, 6.28)
+        self.on, self.leaving = role != "X", False
 
     def go(self, tx, ty, dt, speed):
         tx, ty = _inside(tx, ty)
@@ -261,7 +266,12 @@ class Player:
 
 
 class Game:
-    """Two teams and a puck. Team 0 is the Flyers; way = +1 if they shoot at the right-hand net."""
+    """Two teams and a puck. Team 0 is the Flyers; way = +1 if they shoot at the right-hand net.
+
+    With follow() it's the real game: each play in the NHL's list (radio/gametape.py
+    says when it's due) done by the right side, on the right spot, at the right
+    moment. What they do in between is made up, but it's heading for the next one.
+    Without a list the whole thing's made up, except the goals."""
 
     def __init__(self, seed=None):
         self.dice = random.Random(seed)
@@ -271,10 +281,15 @@ class Game:
         self.done = set()                       # the names of the ones they've scored
         self.set_up = False
         self.scored = None                      # (when, team, scorer) while they celebrate
+        self.script = None                      # the real plays coming up: [(when, nhl.Play)]
+        self.acted = set()                      # the ones they've done
+        self.up, self.running = FIVE, True
+        self.dead = self.held = False           # between a whistle and a faceoff; frozen under the goalie
+        self.actor = self.foe = self.cast = None        # who the next play's for, who's against him, and which play that is
         self.reset()
 
     def reset(self):
-        self.players = [Player(t, r, *self._lineup(t, r, (0, 0))) for t in (0, 1) for r in ROLES]
+        self.players = [Player(t, r, *self._lineup(t, r, (0, 0))) for t in (0, 1) for r in ROLES + ("X",)]
         self.puck = [0.0, 0.0]
         self.owner = None
         self.flight = None                      # a pass or a shot on its way: (from, to, left, all, kind, who)
@@ -298,7 +313,7 @@ class Game:
 
     def _lineup(self, team, role, dot):
         a = self.attack(team)
-        off = {"C": (-3.2, 0), "LW": (-4, 15), "RW": (-4, -15), "LD": (-20, 9), "RD": (-20, -9)}
+        off = {"C": (-3.2, 0), "LW": (-4, 15), "RW": (-4, -15), "LD": (-20, 9), "RD": (-20, -9), "X": (-11, 3)}
         if role == "G":
             return -a * 84.5, 0.0
         dx, dy = off[role]
@@ -313,7 +328,7 @@ class Game:
         self.next_whistle = self.t + self.dice.uniform(45, 80)
 
     def _side(self, team, goalie=False):
-        return [p for p in self.players if p.team == team and (goalie or p.role != "G")]
+        return [p for p in self.players if p.team == team and p.on and not p.leaving and (goalie or p.role != "G")]
 
     def _nearest(self, team, x, y, skip=None):
         return min((p for p in self._side(team) if p is not skip), key=lambda p: math.hypot(p.x - x, p.y - y))
@@ -333,7 +348,10 @@ class Game:
     # -- one step ------------------------------------------------------
     def step(self, dt):
         self.t += dt
-        if self.scored is not None:
+        self._changes(dt)
+        if self.script is not None:
+            self._real(dt)
+        elif self.scored is not None:
             self._celebrate(dt)
         elif self.stage == "lining up":
             self._line_up(dt)
@@ -436,40 +454,53 @@ class Game:
             best = self._nearest(1 - o.team, (o.x + best.x) / 2, (o.y + best.y) / 2)    # picked off
         self._send(best, 62, "pass")
 
-    def _skate(self, dt, coming):
-        px, py = self.puck
-        side = self.owner.team if self.owner else (self.flight[5].team if self.flight and self.flight[5] else 0)
+    def _skate(self, dt, coming, side=None, focus=None, busy=None):
+        """Everybody but the puck. focus: what they form up round (the puck, or where it's going);
+        busy: {player: (x, y, speed)}, the ones with something of their own to do."""
+        px, py = focus or self.puck
+        busy = busy or {}
+        if side is None:
+            side = self.owner.team if self.owner else (self.flight[5].team if self.flight and self.flight[5] else 0)
         a = self.attack(side)
         in_zone = a * px > 26
         for p in self._side(side):
             wob = math.sin(self.t * 0.7 + p.drift) * 5
+            if p in busy:
+                p.go(*busy[p][:2], dt, busy[p][2])
+                continue
             if p is self.owner:
                 tx = a * (66 if not in_zone else 60 + 14 * math.sin(self.t * 0.6 + p.drift))
                 ty = self.weave if not in_zone else self.weave * 0.9 + 8 * math.sin(self.t * 0.9 + p.drift)
                 p.go(tx, ty, dt, TOP_SPEED)
                 continue
             if in_zone:
-                tx, ty = {"C": (a * 66, -py * 0.5 - 6), "LW": (a * 79, 15), "RW": (a * 80, -29), "LD": (a * 34, 12), "RD": (a * 36, -26)}[p.role]
+                tx, ty = {"C": (a * 66, -py * 0.5 - 6), "LW": (a * 79, 15), "RW": (a * 80, -29), "LD": (a * 34, 12), "RD": (a * 36, -26), "X": (a * 84, 7)}[p.role]
             else:
                 tx, ty = {"C": (px + a * 16, -py * 0.4 - 4), "LW": (px + a * 30, 21), "RW": (px + a * 28, -32),
-                          "LD": (px - a * 24, 10), "RD": (px - a * 32, -20)}[p.role]
+                          "LD": (px - a * 24, 10), "RD": (px - a * 32, -20), "X": (px + a * 8, 6)}[p.role]
                 if a * tx > 23:
                     tx = a * 23                                     # onside
             p.go(tx + wob, ty + wob * 0.6, dt, TOP_SPEED * 0.92)
         foes = self._side(1 - side)
-        chaser = min(foes, key=lambda p: math.hypot(p.x - px, p.y - py) + (0 if p.role in ("C", "LW", "RW") else 14))
+        chaser = min((p for p in foes if p not in busy), key=lambda p: math.hypot(p.x - px, p.y - py) + (0 if p.role in ("C", "LW", "RW") else 14), default=None)
         for p in foes:
             wob = math.sin(self.t * 0.8 + p.drift) * 4
+            if p in busy:
+                p.go(*busy[p][:2], dt, busy[p][2])
+                continue
             if p is chaser:
                 p.go(px + a * 4, py, dt, TOP_SPEED * (0.72 if coming else 0.9))
                 continue
             deep = max(px * a, -30)
             tx, ty = {"C": (deep + 18, -py * 0.3 - 4), "LW": (deep * 0.6 + 10, -29), "RW": (deep * 0.6 + 8, 14),
-                      "LD": (max(deep + 24, 44), -18 + py * 0.2), "RD": (max(deep + 32, 58), 8 + py * 0.2)}[p.role]
+                      "LD": (max(deep + 24, 44), -18 + py * 0.2), "RD": (max(deep + 32, 58), 8 + py * 0.2), "X": (deep + 6, 4)}[p.role]
             p.go(a * min(82, tx) + wob, ty + wob, dt, TOP_SPEED * 0.85)
         for p in self.players:
-            if p.role == "G":
+            if p.role == "G" and p.on and not p.leaving:
                 net = -self.attack(p.team)
+                if abs(net * 84.5 - p.x) > 8:                       # on his way back from the bench
+                    p.go(net * 84.5, 0, dt, TOP_SPEED)
+                    continue
                 ty = max(-3.2, min(3.2, py * 0.12))
                 if coming and p.team != coming[1] and self.flight and self.flight[4] == "goal":
                     ty = -math.copysign(4.0, self.flight[1][1])     # goes the wrong way
@@ -490,15 +521,303 @@ class Game:
         for p in self._side(1 - team):
             x, y = self._lineup(p.team, p.role, (0, 0))
             p.go(x, y, dt, 9)
+        if self.script is not None:
+            return
         if past > 9.0:
             self.scored = None
             self.set_up = False
             self.faceoff((0, 0))
 
+    def _hand(self, p):
+        """It's his - once it's got to him."""
+        far = math.hypot(p.x - self.puck[0], p.y - self.puck[1]) if self.puck else 0
+        if far > 8:
+            self._send(p, max(55, far / 0.5), "pass")
+        else:
+            self._give(p)
+
+    # -- the real game ---------------------------------------------------
+    def follow(self, script, up=FIVE, running=True):
+        """The real plays coming up, by this game's own clock: [(when, nhl.Play)], handed in afresh
+        each time; who's on the ice; and whether the clock's going. script None: make it up."""
+        if script is not None and self.script is None:              # picking it up: whatever's gone by is history
+            self.acted = {p.name for when, p in script if when <= self.t}
+            self.cast = self.scored = None
+            self.held, self.dead = False, not running
+            if self.dead:
+                self.owner = self.flight = None
+            elif self.owner is None:
+                self._give(self.dice.choice(self._side(0) + self._side(1)))
+        elif script is None and self.script is not None:            # and putting it down
+            self.scored = self.cast = None
+            up = FIVE
+            self.stage = "play"
+            if self.owner is None or self.dead:
+                x, y = self.puck or (0, 0)
+                self.faceoff(min(DOTS, key=lambda q: math.hypot(q[0] - x, q[1] - y)))
+            self.dead = self.held = False
+        self.script, self.up, self.running = script, up, running
+
+    def _changes(self, dt):
+        """Penalties, overtime and pulled goalies: the right number of men on the ice."""
+        for p in self.players:
+            men, goalie = self.up[2 * p.team], self.up[2 * p.team + 1]
+            wanted = goalie if p.role == "G" else p.role in SHORT[:max(3, min(6, men))]
+            gate = -self.attack(p.team) * 14
+            if wanted:
+                if not p.on:
+                    p.on, p.x, p.y, p.vx, p.vy = True, gate, GATE, 0.0, 0.0
+                p.leaving = False
+            elif p.on:
+                p.leaving = True
+                if self.owner is p:
+                    self._give(self._nearest(p.team, p.x, p.y))
+                p.go(gate, GATE + 4, dt, 19)
+                if p.y > GATE - 1.5 and abs(p.x - gate) < 6:
+                    p.on = p.leaving = False
+
+    def _jobs(self):
+        """What's to be done, in order: [(when, name, kind, team who has the puck for it, where, play)]."""
+        out = []
+        for i, (when, p) in enumerate(self.script):
+            if p.name in self.acted:
+                continue
+            kind, team, where = p.kind, p.team, None if p.x is None else (p.x, p.y)
+            if kind == "block":                                     # it was hit from further out, and stopped there
+                a = self.attack(team)
+                dx, dy = p.x - a * 89, p.y
+                d = math.hypot(dx, dy) or 1.0
+                where = _inside(p.x + dx / d * 22, p.y + dy / d * 22, 4)
+            elif kind in ("hit", "takeaway"):
+                team = 1 - team                                     # listed under the one who did it, not the one who had the puck
+            elif kind == "goal" and where is None:
+                where = (self.attack(team) * 72, 6)
+            elif kind == "whistle":
+                spot = next((q for _, q in self.script[i + 1:] if q.kind == "faceoff"), None)
+                if spot is not None and spot.x and p.why in ("icing", "offside"):
+                    end = 1 if spot.x > 0 else -1
+                    if p.why == "icing" and ("iced", p.name) not in self.acted:         # sent down from the end it comes back to
+                        out.append((when - 2.2, ("iced", p.name), "ice", 0 if self.attack(0) == -end else 1, (end * 24, self.puck[1] * 0.6 if self.puck else 0), p))
+                    elif p.why == "offside" and ("over", p.name) not in self.acted:
+                        out.append((when - 0.1, ("over", p.name), "over", 0 if self.attack(0) == end else 1, (end * 29, spot.y), p))
+            if where is not None and kind != "faceoff":
+                where = _inside(*where, 2.5)
+            out.append((when, p.name, kind, team, where, p))
+        return out
+
+    def _real(self, dt):
+        jobs = self._jobs()
+        while jobs and jobs[0][0] < self.t - 1.5:                   # gone by before the radio heard about it
+            when, name, kind, team, where, play = jobs.pop(0)
+            self.acted.add(name)
+            if kind in ("whistle", "penalty", "end", "goal"):
+                self._whistle()
+            elif kind == "faceoff":
+                self._drop(play)
+        for when, name, kind, team, where, play in jobs:            # whistles and faceoffs that have come
+            if when > self.t or kind not in ("whistle", "penalty", "end", "faceoff"):
+                break
+            self.acted.add(name)
+            self._drop(play) if kind == "faceoff" else self._whistle()
+        jobs = [j for j in jobs if j[1] not in self.acted]
+        if self.dead:
+            drop = next((j for j in jobs if j[2] == "faceoff"), None)
+            if jobs and jobs[0][2] not in ("faceoff", "whistle", "penalty", "end") and jobs[0][0] - self.t < 3:      # they're playing: the faceoff got by us
+                self.dead = False
+                self._hand(self._nearest(jobs[0][3], *jobs[0][4]))
+            elif self.scored is not None and self.t - self.scored[0] < 12 and (drop is None or drop[0] - self.t > 7):
+                self._celebrate(dt)
+                return
+            else:
+                self.scored = None
+                self._gather(dt, drop)
+                return
+        self._work(dt, jobs)
+
+    def _whistle(self):
+        self.dead, self.held = True, False
+        self.owner = self.flight = self.cast = None
+
+    def _drop(self, play):
+        """The puck's down: back to the winner's point man."""
+        self.dead = self.held = False
+        self.scored = self.cast = None
+        self.puck = [play.x, play.y]
+        men = [p for p in self._side(play.team) if p.role[1:] == "D"] or self._side(play.team)
+        self._send(self.dice.choice(men), 42, "pass")
+
+    def _gather(self, dt, drop):
+        """Between a whistle and a faceoff: over to the dot, once they know which."""
+        left = drop[0] - self.t if drop else 99.0
+        near = left < 16
+        for i, p in enumerate(self.players):
+            if not p.on or p.leaving:
+                continue
+            own = -self.attack(p.team)
+            if near or p.role == "G":
+                x, y = self._lineup(p.team, p.role, drop[4] or (0, 0)) if drop else (own * 84.5, 0)
+            else:                                                   # over by the benches
+                x, y = own * (16 + 9 * (i % 7)), 24 - 6 * (i % 3)
+            p.go(x, y, dt, 17 if left < 7 else 11)
+            if math.hypot(p.vx, p.vy) < 3 and p.role != "G":
+                p.view, p.face = "side", float(self.attack(p.team))
+        self.puck = list(drop[4]) if drop and drop[4] and left < 1.5 else None
+
+    def _work(self, dt, jobs):
+        """Playing, with the next play in mind."""
+        job = next((j for j in jobs if j[4] is not None and j[2] != "faceoff"), None)
+        stop = next((j for j in jobs if j[2] in ("whistle", "penalty", "end", "faceoff")), None)
+        if job is not None and stop is not None and stop[0] < job[0]:
+            job = None                                              # there's a whistle first
+        left = job[0] - self.t if job else 99.0
+        if not self.running and left > 6 and (stop is None or stop[2] == "faceoff"):
+            return self._whistle()                                  # the clock's stopped, whatever the list says
+        while job is not None and job[2] in ("hit", "giveaway", "takeaway") and self.cast != job[1] and left < STEER and self._too_far(job, left):
+            self.acted.add(job[1])                                  # the list was slow with it: let it go
+            jobs = [j for j in jobs if j is not job]
+            job = next((j for j in jobs if j[4] is not None and j[2] != "faceoff"), None)
+            if job is not None and stop is not None and stop[0] < job[0]:
+                job = None
+            left = job[0] - self.t if job else 99.0
+        if job is not None and left < STEER and self.cast != job[1]:
+            self._choose(job)
+        elif job is None or left >= STEER:
+            self.actor = self.foe = self.cast = None
+        if self.puck is None:
+            self.puck = [self.owner.x, self.owner.y] if self.owner else [0.0, 0.0]
+        if self.flight is not None:
+            self._fly(dt, job, left, stop)
+            if self.scored is not None:
+                return
+        o = self.owner
+        if o is not None:
+            v = math.hypot(o.vx, o.vy)
+            hx, hy = (o.vx / v, o.vy / v) if v > 3 else (o.face, 0)
+            self.puck = [o.x + hx * 4.5, o.y + hy * 3.2 - 0.4]
+        side = o.team if o else self.flight[5].team if self.flight and self.flight[5] else None
+        focus, busy = tuple(self.puck), {}
+        if self.actor is not None:
+            when, name, kind, team, (x, y), play = job
+            lead = 0.34 if kind == "goal" else 0.0
+            if left <= lead and self.flight is None or left <= 0:
+                self._act(job, jobs, max(0.12, left))
+                o = self.owner
+                left = 99.0
+            else:
+                A = self.actor
+                far = math.hypot(A.x - x, A.y - y)
+                busy[A] = (x, y, max(6.0, min(27.0, far / max(0.2, left - 0.25))))
+                if self.foe is not None:
+                    fx, fy = (play.x, play.y) if kind == "block" else (x + (3 if x < 0 else -3), y - math.copysign(3, y))
+                    gap = math.hypot(self.foe.x - fx, self.foe.y - fy)
+                    if left < 0.6 + gap / 18:
+                        busy[self.foe] = (fx, fy, max(6.0, min(27.0, gap / max(0.2, left - 0.1))))
+                reach = math.hypot(A.x - self.puck[0], A.y - self.puck[1])
+                if o is None and self.flight is None and (not self.held or left < 3):
+                    self.held = False
+                    self._hand(self._nearest(team, *self.puck))
+                elif o is not None and o.team != team and left < 6.0:            # it has to change hands first
+                    self._send(A if left < 2.6 else self._nearest(team, *self.puck), max(48, reach / max(0.3, left - 0.5)), "pass")
+                elif o is not None and o is not A and o.team == team and left < reach / 62 + 1.3:
+                    self._send(A, max(62, reach / max(0.2, left - 0.4)), "pass")
+                elif o is not None and o is not A and o.team == team and self.t >= self.act_at and left > 3.5:
+                    self._pass(o, self.attack(team), sure=True)
+                k = max(0.0, min(1.0, 1.0 - (left - 1.0) / 6.0)) * 0.8
+                focus = (self.puck[0] + (x - self.puck[0]) * k, self.puck[1] + (y - self.puck[1]) * k)
+                side = team if left < 4 else side
+        elif o is not None:                                         # nothing listed for a while: they pass it about
+            if self.t >= self.act_at:
+                self._pass(o, self.attack(o.team))
+            else:
+                foe = self._nearest(1 - o.team, o.x, o.y)
+                if math.hypot(foe.x - o.x, foe.y - o.y) < 5 and self.dice.random() < 0.25 * dt:
+                    self._hand(foe)
+        elif self.flight is None and not self.held:
+            self._hand(min(self._side(0) + self._side(1), key=lambda p: math.hypot(p.x - self.puck[0], p.y - self.puck[1])))
+        coming = (job[0], job[3], job[1]) if job is not None and job[2] == "goal" and left < SETUP else None
+        self._skate(dt, coming, side if side is not None else (job[3] if job else 0), focus, busy)
+
+    def _too_far(self, job, left):
+        x, y = job[4]
+        px, py = self.puck or (0, 0)
+        nearest = min(math.hypot(p.x - x, p.y - y) for p in self._side(job[3]))
+        return left < 0.4 + math.hypot(px - x, py - y) / 60 or left < nearest / 24
+
+    def _choose(self, job):
+        """Whose play it's going to be: the one who can get there, and the nearest of the others."""
+        when, name, kind, team, (x, y), play = job
+        self.cast = name
+        self.actor = min(self._side(team), key=lambda p: math.hypot(p.x - x, p.y - y) - (14 if p is self.owner else 0))
+        self.foe = self._nearest(1 - team, x, y) if kind in ("hit", "giveaway", "takeaway", "block") else None
+
+    def _act(self, job, jobs, left):
+        when, name, kind, team, (x, y), play = job
+        self.acted.add(name)
+        a, at, o = self.attack(team), tuple(self.puck), self.actor
+        after = next((j for j in jobs if j[1] != name and j[3] is not None and j[4] is not None), None)
+
+        def fly(to, speed, how, secs=None):
+            secs = secs or max(0.14, math.hypot(to[0] - at[0], to[1] - at[1]) / speed)
+            self.flight, self.owner = [at, to, secs, secs, how, o], None
+        if kind == "save":
+            fly((a * 86.0, max(-3.0, min(3.0, at[1] * 0.12)) + self.dice.uniform(-1, 1)), 115, "shot")
+        elif kind == "miss":
+            side = math.copysign(1.0, at[1] or 1.0) * (-1 if "right" in play.why and a > 0 or "left" in play.why and a < 0 else 1)
+            if "post" in play.why:
+                fly((a * 88.5, side * 3.2), 115, "shot")
+            elif play.why == "short":
+                fly((a * 76.0, at[1] * 0.4), 80, "wide")
+            else:
+                fly((a * 97.0, side * self.dice.uniform(6, 11) if "wide" in play.why else at[1] * 0.2), 115, "wide")
+        elif kind == "goal":
+            fly((a * 91.0, self.dice.choice((-1, 1)) * 2.4), 115, "goal", left)
+        elif kind == "block":
+            fly((play.x, play.y), 100, "blocked")
+        elif kind == "ice":
+            fly((a * 95.0, self.dice.choice((-1, 1)) * self.dice.uniform(12, 26)), 75, "iced", 1.9)
+        elif kind in ("giveaway", "takeaway") and self.foe is not None:
+            self._send(self.foe, 60, "pass")
+        elif kind == "hit" and self.foe is not None:
+            for p in (o, self.foe):
+                p.vx, p.vy = p.vx * 0.15, p.vy * 0.15
+            if after is not None and after[3] == 1 - team and after[0] - self.t < 12:
+                self._hand(self.foe)
+        self.actor = self.foe = None
+
+    def _fly(self, dt, job, left, stop):
+        a, b, secs, whole, kind, who = self.flight
+        secs -= dt
+        self.flight[2] = secs
+        u = 1.0 - max(0.0, secs) / whole
+        if kind == "pass":
+            b = self.flight[1] = (b[0] + (who.x - b[0]) * min(1, dt * 6), b[1] + (who.y - b[1]) * min(1, dt * 6))
+        self.puck = [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u]
+        if secs > 0:
+            return
+        self.flight = None
+        if kind == "pass":
+            self._hand(who)
+        elif kind == "goal":
+            self.scored = (self.t, who.team, who)
+            self.dead, self.owner, self.cast = True, None, None
+        elif kind == "iced" or kind == "shot" and stop is not None and stop[0] - self.t < 6 and (job is None):
+            self.held = True                                        # frozen: the whistle's coming
+        elif kind == "loose":
+            near = self._side(job[3]) if job is not None and left < 6 else self._side(0) + self._side(1)
+            self._hand(min(near, key=lambda p: math.hypot(p.x - b[0], p.y - b[1])))
+        else:                                                       # off the goalie, a shin pad or the end boards
+            if job is not None and left < 4.5:
+                to, secs = job[4], max(0.2, min(1.4, left - 0.35))
+            else:
+                end = math.copysign(1.0, b[0])
+                to = _inside(end * self.dice.uniform(66, 92), math.copysign(1.0, b[1] or 1.0) * self.dice.uniform(14, 34))
+                secs = max(0.4, math.hypot(to[0] - b[0], to[1] - b[1]) / 42)
+            self.flight = [tuple(b), to, secs, secs, "loose", None]
+
     def _spread(self, dt):
         """Nobody skates through anybody."""
         room = 9.0
-        men = [p for p in self.players if p.role != "G"]
+        men = [p for p in self.players if p.role != "G" and p.on]
         for i, p in enumerate(men):
             for q in men[i + 1:]:
                 dx, dy = q.x - p.x, q.y - p.y
@@ -510,7 +829,9 @@ class Game:
     def warm_up(self, dt):
         """Before the game: each side circles its own end."""
         self.t += dt
-        for i, p in enumerate(self.players):
+        for p in self.players:
+            if p.role == "X":
+                continue
             own = -self.attack(p.team)
             if p.role == "G":
                 p.x, p.y = own * 84.5, math.sin(self.t * 0.8) * 2
@@ -519,11 +840,48 @@ class Game:
             p.go(own * 52 + 30 * math.cos(turn), 25 * math.sin(turn), dt, 17)
         self.puck = None
 
+    def come_out(self):
+        """Both teams at the gate, about to come out."""
+        for i, p in enumerate(self.players):
+            p.x, p.y, p.vx, p.vy = -self.attack(p.team) * (14 + 2.5 * (i % 7)), GATE, 0.0, 0.0
+        self.puck = None
+
+    def line_up(self, dt, anthem=True):
+        """Along the blue lines for the anthem - or round the dot, waiting for the puck."""
+        self.t += dt
+        self.puck = None
+        for i, p in enumerate(self.players):
+            if p.role == "X":
+                continue
+            own = -self.attack(p.team)
+            x, y = (own * 27, 29 - 11.5 * (i % 7)) if anthem else self._lineup(p.team, p.role, (0, 0))
+            p.go(x, y, dt, 17)
+            if math.hypot(p.vx, p.vy) < 3 and p.role != "G":
+                p.view, p.face = "side", -own
+
+    def still(self):
+        return all(math.hypot(p.vx, p.vy) < 0.6 for p in self.players if p.on)
+
+    def star(self, team, goalie=False):
+        return next(q for q in self.players if q.team == team and q.role == ("G" if goalie else "C"))
+
+    def bow(self, dt, u, p):
+        """One of the three stars: out to center ice, round once, and in again (u: 0 to 1)."""
+        self.t += dt
+        self.puck = None
+        gate = (-self.attack(p.team) * 14, GATE)
+        if u < 0.02:
+            p.x, p.y, p.vx, p.vy = gate[0], gate[1], 0.0, 0.0
+        turn = (u - 0.2) / 0.55 * 6.283
+        x, y = (15 * math.sin(turn), -8 + 13 * math.cos(turn)) if 0.2 < u < 0.75 else (0, 5) if u <= 0.2 else (gate[0], GATE + 3)
+        p.on = True
+        p.go(x, y, dt, 24)
+
     def salute(self, dt):
         """After a win: the Flyers round center ice, sticks up to the crowd; the others have gone in."""
         self.t += dt
         self.puck, self.scored = None, None
-        for i, p in enumerate(q for q in self.players if q.team == 0):
+        for i, p in enumerate(q for q in self.players if q.team == 0 and q.role != "X"):
             turn = i * 1.0472 + self.t * 0.10
             p.go(26 * math.cos(turn), -6 + 17 * math.sin(turn), dt, 9)
             if p.role == "G":
@@ -531,9 +889,9 @@ class Game:
                 p.y += (-6 + 17 * math.sin(turn) - p.y) * min(1, dt)
 
     # -- onto the screen -------------------------------------------------
-    def draw(self, frame, kits, top=0, teams=(0, 1)):
+    def draw(self, frame, kits, top=0, teams=(0, 1), only=None):
         """The players, the far ones first, and the puck. frame is the screen from row `top` down."""
-        things = [(p.y, p) for p in self.players if p.team in teams]
+        things = [(p.y, p) for p in self.players if p.team in teams and p.on and only in (None, p)]
         if self.puck is not None and self.scored is None:
             things.append((self.puck[1], None))
         for _, p in sorted(things, key=lambda v: -v[0]):

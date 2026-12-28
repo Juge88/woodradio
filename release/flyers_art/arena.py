@@ -1,5 +1,6 @@
 """Draws the Flyers' arena from an upper-deck seat at center ice, in true perspective (feet in, screen pixels out):
-   python3 release/flyers_art/arena.py   -> themes/flyers_assets/arena.png and arena_up.png (the crowd on its feet)
+   python3 release/flyers_art/arena.py   -> in themes/flyers_assets: arena.png, arena_up.png (the crowd on its feet), arena_empty.png
+                                            (nobody in yet) and crowd.png (who's where: each one's place in the line at the doors, 1-255)
 Needs cairocffi. The seat (F, HI, Y0, ZC) must match radio/rink.py, which puts the players on this ice."""
 import math, os, random, sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from kit import *
@@ -25,12 +26,12 @@ def aisle(X, Y, d):
     if ax <= 72 and Y > 0: return min(abs(ax-a) for a in (12, 36, 60))
     if ay <= 0: return min(abs(Y-a) for a in (-9, 9))
     t = math.degrees(math.atan2(ax-72, ay)); return min(abs(t-a) for a in (14, 38, 62, 84))*math.pi/180*(28+d)
-def bowl(k, d0, h0, d1, h1, rows, seed, lit0, lit1, up=0., empty=.05):
-    r = random.Random(seed); cols = [((255, 100, 30), 38), ((236, 80, 18), 14), ((34, 30, 34), 27), ((232, 230, 226), 9), ((110, 108, 116), 6), ((150, 70, 34), 6)]; C_, W_ = zip(*cols); skin = ((236, 190, 156), (198, 146, 110), (132, 92, 68))
+def bowl(k, d0, h0, d1, h1, rows, seed, lit0, lit1, up=0., empty=.05, who="people"):
+    r = random.Random(seed); line = random.Random(seed+99); cols = [((255, 100, 30), 38), ((236, 80, 18), 14), ((34, 30, 34), 27), ((232, 230, 226), 9), ((110, 108, 116), 6), ((150, 70, 34), 6)]; C_, W_ = zip(*cols); skin = ((236, 190, 156), (198, 146, 110), (132, 92, 68))
     for j in range(rows-1, -1, -1):
         t = j/(rows-1); d, h = d0+(d1-d0)*t, h0+(h1-h0)*t; dd, dh = (d1-d0)/rows, (h1-h0)/rows; lit = lit0+(lit1-lit0)*t
-        band(k, d, h-dh, d+dd, h, mix((6, 5, 8), (46, 43, 48), lit*.8))                   # black seats, since 2019
-        for X, Y in ring(d, 1.1):                                                         # the steps
+        if who != "line": band(k, d, h-dh, d+dd, h, mix((6, 5, 8), (46, 43, 48), lit*.8))  # black seats, since 2019
+        for X, Y in ring(d, 1.1) if who != "line" else ():                                                         # the steps
             if aisle(X, Y, d) < 1.7:
                 x, y = P(X, Y, h-dh*.35); s = F/(ZC+Y); k.el(x, y, .8*s, .30*s, k=mix((7, 6, 9), (196, 184, 170), lit*(1-.22*abs(X)/200)*.72))
         for i, (X, Y) in enumerate(ring(d, 2.35)):
@@ -39,6 +40,9 @@ def bowl(k, d0, h0, d1, h1, rows, seed, lit0, lit1, up=0., empty=.05):
             x, y = P(X+r.uniform(-.4, .4), Y, h+1.2); 
             if x < -4 or x > 484 or y > 325: continue
             s = F/(ZC+Y); side = 1-.22*abs(X)/200; q = lit*side*r.uniform(.72, 1.15); c = r.choices(C_, W_)[0]; hop = up*r.uniform(0, 1.6)*s
+            if who == "none":                                             # an empty seat, its back catching the light
+                k.line([(x-.75*s, y+.2*s), (x+.75*s, y+.2*s)], mix((7, 6, 9), (92, 86, 92), lit*side*.7), .55*s); r.choice(skin); continue
+            if who == "line": v = line.randint(1, 255); k.el(x, y, 1.02*s+.3, 1.5*s+.3, k=(v, v, v)); k.el(x, y-2.0*s, .62*s+.3, .74*s+.3, k=(v, v, v)); r.choice(skin); continue
             k.el(x, y-hop, 1.02*s, 1.5*s, k=mix((7, 6, 9), c, q)); k.el(x, y-hop-2.0*s, .62*s, .74*s, k=mix((7, 6, 9), r.choice(skin), q*.95))
             if up and r.random() < .6: k.line([(x-.9*s, y-hop-.6*s), (x-1.2*s, y-hop-3.4*s)], mix((7, 6, 9), c, q), .5*s); k.line([(x+.9*s, y-hop-.6*s), (x+1.2*s, y-hop-3.4*s)], mix((7, 6, 9), c, q), .5*s)
 def doors(k, at, d, h, lit):
@@ -104,13 +108,13 @@ def board(k):
     k.glow(240, 214, 130, O_, .16, ry=14); k.poly([(114, 55), (366, 55), (372, 61), (372, 209), (367, 213.4), (113, 213.4), (108, 209), (108, 61)], (32, 28, 32), (10, 8, 9), 1.2); k.rr(113, 60, 254, 151, 3, k.lg(60, 211, (0, (13, 10, 11)), (1, (26, 14, 10))), (84, 70, 68), 1.1)
     k.line([(122, 179), (358, 179)], (100, 50, 28), 1., .9); k.line([(115, 212.9), (365, 212.9)], O_, 1.2, .9)
     for x in (99.5, 104.5, 375.5, 380.5): k.rr(x-1.7, 203.6, 3.4, 3.8, .7, (56, 50, 54), (10, 8, 9), .6)       # the flame throwers, at the bottom corners
-def arena(up=0.):
+def arena(up=0., who="people"):
     k = K(); k.pics = []; k.poly([(-5, -5), (485, -5), (485, 325), (-5, 325)], (7, 6, 9))
     # roof steel
     for Y, a in ((150, .5), (110, .65), (70, .8), (30, 1.)):
         q = [P(X, Y, 131) for X in range(-300, 301, 24)]; w = [P(X+12, Y, 124) for X in range(-300, 300, 24)]
         k.line(q, (50, 45, 52), 1., a); k.line(w, (50, 45, 52), 1., a); [(k.line([q[i], w[i]], (42, 38, 44), .7, a), k.line([w[i], q[i+1]], (42, 38, 44), .7, a)) for i in range(len(w))]
-    bowl(k, 76, 58, 126, 99, 19, 11, .34, .17, up); doors(k, (38, 62), 90, 70, .5)
+    bowl(k, 76, 58, 126, 99, 19, 11, .34, .17, up, who=who); doors(k, (38, 62), 90, 70, .5)
     band(k, 126, 99, 127, 112, (12, 10, 14)); band(k, 74, 36, 74, 58, (16, 12, 14)); 
     pts = ring(73.8, 9)                                       # the suites, lit up, between two ribbon boards
     for h0, h1, col in ((46.5, 51.5, (255, 200, 130)),):
@@ -119,7 +123,7 @@ def arena(up=0.):
             u = r.uniform(.35, .85); f = lambda t: (a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t); k.poly([P(*f(.08), h0), P(*f(.92), h0), P(*f(.92), h1), P(*f(.08), h1)], mix((20, 13, 12), col, u))
             for _ in range(3): t = r.uniform(.15, .85); x, y = P(*f(t), h0+1.6); k.el(x, y, .9, 1.3, k=(22, 14, 14))
     ribbon(k, 73.4, 52.6, 58, True, 6.); ribbon(k, 73, 40, 45.4, False)
-    bowl(k, 5, 5, 72, 37, 23, 5, .78, .42, up); doors(k, (62,), 47, 25.5, .55)
+    bowl(k, 5, 5, 72, 37, 23, 5, .78, .42, up, who=who); doors(k, (62,), 47, 25.5, .55)
     # boards, glass, ice
     ice(k); band(k, 0, 0, 1.2, 3.6, (214, 210, 208)); r = random.Random(3); pts = ring(.6, 11)
     for a, b in zip(pts, pts[1:]):
@@ -136,10 +140,19 @@ def arena(up=0.):
             if x > 396: continue
             k.glow(x, y, 15, (255, 224, 190), .6); k.rr(x-3.4, y-1.1, 6.8, 2.2, 1, (255, 246, 226))
     board(k); return k
+def crowd_line():
+    """each one's place in the line at the doors, a pixel of the radio's screen at a time (0 where nobody's near). The floor and the
+    steps round them, and the light they catch, go with whoever's nearest."""
+    k = K(); k.c.set_antialias(C.ANTIALIAS_NONE); bowl(k, 76, 58, 126, 99, 19, 11, .34, .17, who="line"); bowl(k, 5, 5, 72, 37, 23, 5, .78, .42, who="line")
+    line = np.asarray(k.out().convert("RGBA"))[..., 0]*(np.asarray(k.out())[..., 3] > 0); line = np.asarray(Image.fromarray(line.astype(np.uint8)).filter(ImageFilter.MaxFilter(3)))
+    line = line.reshape(320, 2, 480, 2).max((1, 3))
+    from scipy.ndimage import distance_transform_edt
+    away, at = distance_transform_edt(line == 0, return_indices=True); return Image.fromarray(np.where(away < 14, line[at[0], at[1]], 0).astype(np.uint8))
 if __name__ == "__main__":
-    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "themes", "flyers_assets"); os.makedirs(here, exist_ok=True)
-    for up, name in ((0., "arena.png"), (1., "arena_up.png")):
-        k = arena(up); pic = k.out()
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "themes", "flyers_assets"); os.makedirs(here, exist_ok=True); done = {}
+    for up, who, name in ((0., "people", "arena.png"), (1., "people", "arena_up.png"), (0., "none", "arena_empty.png")):
+        k = arena(up, who); pic = k.out()
         for im, x, y, w, h in k.pics:
             im = im.resize((round(w*2), round(h*2)), Image.LANCZOS); pic.alpha_composite(im, (round(x*2), round(y*2)))
-        pic.convert("RGB").save(os.path.join(here, name))
+        done[name] = pic; pic.convert("RGB").save(os.path.join(here, name))
+    crowd_line().save(os.path.join(here, "crowd.png"))

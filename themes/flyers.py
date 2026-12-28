@@ -1,24 +1,30 @@
 """Flyers game day - the arena, from an upper-deck seat at center ice.
 
-On a game day - from an hour before puck drop until midnight (or half an
-hour after the final horn, if the game runs past midnight) - the face is the
-Flyers' building, drawn against photos of it: two bowls of orange with the
-suites and the ribbon boards between them, the Cup and retired-number banners in
-the rafters, and the big center-hung scoreboard with the clock on it, kept short
-so nearly all of the ice shows. (Until December 2026 it was the skyline.)
+On a game day - from an hour before puck drop until two and a half hours after
+the final horn - the face is the Flyers' building, drawn against photos of it:
+two bowls with the suites and the ribbon boards between them, the Cup and
+retired-number banners in the rafters, and the big center-hung scoreboard with
+the clock on it, kept short so nearly all of the ice shows. (Until December
+2026 it was the Philadelphia skyline.)
 
-  Ice     two little teams skate on it (radio/rink.py): warm-ups before the
-          game, hockey while it's being played, the Flyers round center ice
-          after a win. Home side in its own colour, visitors in white.
-  Flames  off the scoreboard for a few seconds as the game starts.
+  Evening nobody's in an hour before; they come in bit by bit. The pre-game
+          skate, the resurfacer, the lights down and flames as the teams come
+          out, and everybody along the blue lines for the anthem. Afterwards the
+          three stars, people leaving, and the ice cleaned in an empty building.
+          (See _evening(); the slow parts hardly redraw.)
+  Ice     while it's being played it's the real game (radio/gametape.py and
+          radio/rink.py): every shot, faceoff, hit and whistle by the right side,
+          from the right spot, as the TV gets to it, with the right number of
+          men on. The skating in between is made up. If the NHL's play list
+          stops coming the whole thing's made up, except the goals. Home side
+          in its own colour, visitors in white.
   Board   the date line becomes the game: "4:00 PM - VS BOS", then the live
           score and period, "INT 12:34" counting down the intermission, then
-          the final. The panel over the clock has the time left in the period
-          and the shots.
+          the final. The panel over the clock has the shots and the time left
+          in the period (PP or PK with it when somebody's in the box).
   Goal    held back by the goal delay (Settings in the app, 30 s to start) so
-          it doesn't beat the TV - and the radio uses that wait: the team that
-          scored wins the puck, sets it up and puts it in just as the delay
-          runs out. For the Flyers the building goes red in waves for about 14
+          it doesn't beat the TV - and the radio uses that wait to know what's
+          coming. For the Flyers the building goes red in waves for about 14
           seconds, the crowd's up, and the line says GOAL!
   Break   the resurfacer laps the ice, outside in, leaving it shining. It starts
           when the period ends and pulls off as the puck drops.
@@ -29,10 +35,11 @@ so nearly all of the ice shows. (Until December 2026 it was the skyline.)
           look and the final score stay up until noon.
 
 The pictures in flyers_assets/ are drawn by release/flyers_art/arena.py. The
-data side lives in radio/nhl.py (schedule, live score, logo), polled by the
-network worker; nothing here touches the network.
+data side lives in radio/nhl.py (schedule, live score, plays, three stars,
+logo), polled by the network worker; nothing here touches the network.
 """
 
+import collections
 import datetime
 import math
 import os
@@ -44,7 +51,7 @@ import zlib
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
-from radio import nhl, rink
+from radio import gametape, nhl, rink
 from radio.display import HEIGHT, SH, SW, WIDTH
 from radio.gfx import FONT
 from themes.gust import Gust
@@ -98,7 +105,7 @@ def gameday_active():
     if GAMEDAY_MODE == "off":
         return False
     now = time.time()
-    if nhl.theme_game(now) is not None:        # an hour before puck drop until midnight (or the horn + 30 min)
+    if nhl.theme_game(now) is not None:        # an hour before puck drop until a while after the horn
         return True
     return AFTERGLOW and _afterglow_game(now) is not None
 
@@ -211,10 +218,24 @@ def date_line():
     return (_time_text(g["start_local"]), ("VS " if g.get("home") else "AT ") + (g.get("opponent") or "?"))
 
 
+def _hardly_anybody_in():
+    """Early on, and once most of them have gone home, the face itself is painted on the empty building,
+    so a full house doesn't show for a moment as the look comes up or the radio's switched on. (Ice puts
+    everyone where they belong on top of it, so nothing's seen to change - but painting the face afresh
+    is slow, so it's done as the resurfacer comes out and nobody's skating.)"""
+    now = time.time()
+    g = _live_game(now)
+    if g is None:
+        return bool(_theme_forced(NAME))                     # the knob's preview starts with the doors opening
+    if g.get("state") in nhl.FINAL_STATES:
+        return now > (g.get("updated") or g["start_ts"] + nhl.GAME_LASTS) + CLEAN_FROM * 60
+    return g.get("state") not in nhl.LIVE_STATES and now < g["start_ts"] + FLOOD * 60
+
+
 def scene_key():
     """Anything that changes the painted background (face.py rebuilds it when
-    this changes): the logo arriving."""
-    return nhl.team_logo() is not None
+    this changes): the logo arriving, and the building filling up."""
+    return nhl.team_logo() is not None, _hardly_anybody_in()
 
 
 # ---------------------------------------------------------------------------
@@ -276,7 +297,7 @@ def _picture(name):
 
 
 def scene(night_mode):
-    return _picture("arena.png").convert("RGBA")
+    return _picture("arena_empty.png" if _hardly_anybody_in() else "arena.png").convert("RGBA")
 
 
 # ---------------------------------------------------------------------------
@@ -535,6 +556,9 @@ def _panel_picture(left, right, bright=1.0):
     m = Image.new("L", (w * k, h * k), 0)
     d = ImageDraw.Draw(m)
     if left and right:
+        need, room = d.textlength(left, font=font) + d.textlength(right, font=font), (w - 18 - 12) * k
+        if need > room:                                  # a long name: both a little smaller
+            font = ImageFont.truetype(FONT, int(PANEL_PT * k * room / need))
         d.text((9 * k, h * k / 2), left, font=font, fill=255, anchor="lm", stroke_width=1)
         d.text(((w - 9) * k, h * k / 2), right, font=font, fill=255, anchor="rm", stroke_width=1)
     else:
@@ -561,6 +585,12 @@ def _clock_left(g, now):
     return "%d:%02d" % (left // 60, left % 60)
 
 
+def _waiting_for_puck(g):
+    """The NHL calls it live, but the clock hasn't moved: they're still on the anthem."""
+    return (g.get("state") in nhl.LIVE_STATES and (g.get("period") or 1) == 1 and not g.get("clock_running")
+            and not g.get("intermission") and g.get("clock") in (None, "20:00") and not g.get("shots_us") and not g.get("shots_them"))
+
+
 def _panel_text(g, now):
     """What the panel says about a real game: (left, right)."""
     if g is None:
@@ -570,7 +600,7 @@ def _panel_text(g, now):
     if state in nhl.FINAL_STATES:
         won = (g.get("us") or 0) > (g.get("them") or 0)
         return ("FLYERS WIN" if won and nhl.TEAM == "PHI" else "FINAL"), shots
-    if state in nhl.LIVE_STATES:
+    if state in nhl.LIVE_STATES and not _waiting_for_puck(g):
         if now - (g.get("updated") or now) > SCORE_STALE:
             return "", ""
         return shots, _clock_left(g, now) or ("SHOOTOUT" if g.get("period_type") == "SO" else "")
@@ -584,9 +614,44 @@ def _panel_text(g, now):
 # Everything on the ice, laid under the face's own numbers
 # ---------------------------------------------------------------------------
 TOP = 200                      # the first row anything on the ice reaches
-# Previewing with the knob on a quiet day, the whole evening goes by in a minute and a half
-PREVIEW = (("warm", 12.0), ("play", 46.0), ("break", 32.0))
-PREVIEW_GOAL = 34.0            # seconds into the preview's play
+
+
+# ---------------------------------------------------------------------------
+# The evening, from the doors opening to the lights-out
+# ---------------------------------------------------------------------------
+# Before it, in minutes from the scheduled start (the puck usually drops seven or eight after that)
+DOORS, SKATE, FLOOD, READY, INTRO = -60, -30, -14, -3, 2
+INTRO_SECONDS, ANTHEM_SECONDS = 40.0, 150.0
+# After it, in minutes from the final horn
+FULL_UNTIL, CLEAN_FROM, CLEAN_TO, GONE_BY = 3, 14, 26, 28
+STAR_SECONDS = 9.0             # each of the three stars' turn on the ice
+CROWD_STEPS = 120              # how finely the building fills and empties
+ORDINAL = {1: "1ST", 2: "2ND", 3: "3RD"}
+AWAY = 5.0                     # not drawn for this many seconds: the screen's been on something else
+
+# scene   doors (nobody on the ice) / warm / flood / intro / anthem / set (waiting for the puck) / play / break / won / stars
+# through how far along it is, 0 to 1 (the resurfacer's laps, a star's turn)
+# text    the panel's two halves
+# crowd   how full the building is, 0 to 1
+# fresh   the ice has just been done
+# star    whose turn it is: (0 us / 1 them, a goalie or not)
+Evening = collections.namedtuple("Evening", "scene through text crowd fresh star", defaults=(None, ("", ""), 1.0, False, None))
+FAST = ("warm", "intro", "play", "won", "stars")           # the scenes with skaters in them
+
+# Previewing with the knob on a quiet day, the whole evening goes by in a couple of minutes
+PREVIEW = (("doors", 9.0), ("warm", 8.0), ("flood", 9.0), ("intro", 8.0), ("anthem", 6.0), ("play", 40.0), ("break", 12.0), ("won", 6.0), ("stars", 27.0), ("after", 16.0))
+PREVIEW_GOAL = 28.0            # seconds into the preview's play
+
+
+def _filling(minutes):
+    """How full it is this many minutes from the start (minus: before it)."""
+    return max(0.0, min(1.0, (minutes - DOORS) / float(-DOORS))) ** 1.7
+
+
+def _emptying(minutes, won):
+    """...and this long after the horn. After a loss they don't hang about."""
+    start = FULL_UNTIL if won else 0.5
+    return (1.0 - max(0.0, min(1.0, (minutes - start) / (GONE_BY - start)))) ** 1.8
 
 
 class Ice:
@@ -598,6 +663,7 @@ class Ice:
         self.ready = False
         self.face_key = None
         self.building = None
+        self.crowd = self.last_still = None
 
     def _build(self, had_logo):
         """The bare building, off the drawing loop: at rest and with the crowd up."""
@@ -605,15 +671,22 @@ class Ice:
             from radio import face
             from radio.gfx import draw_linen_texture
             out = []
-            for name in ("arena.png", "arena_up.png"):
+            for name in ("arena.png", "arena_up.png", "arena_empty.png"):
                 pic = draw_linen_texture(_picture(name), opacity=22)
                 out.append(face.apply_edge_light(pic.reduce(2), 1.0))
-            moved = ImageChops.difference(*out).convert("L").point(lambda v: 255 if v > 3 else 0)
+            moved = ImageChops.difference(out[0], out[1]).convert("L").point(lambda v: 255 if v > 3 else 0)
             m = np.array(moved)
             m[np.asarray(_board_mask()) > 0] = 0
-            self.rest, self.up = out
+            self.rest, self.up, self.empty = out
             self.jump = Image.fromarray(m).filter(ImageFilter.MaxFilter(3))
             self.board = _board_mask().crop((0, TOP, WIDTH, HEIGHT))
+            with Image.open(os.path.join(ASSETS, "crowd.png")) as im:
+                line = im.convert("L")               # everyone's place in the line at the doors
+            r, g, b = ImageChops.difference(self.rest, self.empty).split()
+            seen = ImageChops.lighter(ImageChops.lighter(r, g), b).point(lambda v: 255 if v > 1 else 0)
+            self.line = Image.composite(line, Image.new("L", line.size), seen)
+            self.crowd = self.last_still = None
+            _house_lights()
             self.had_logo, self.face_key = had_logo, None
             _wave_mask()
             for i in range(WAVE_PHASES):
@@ -638,7 +711,8 @@ class Ice:
     def _take_apart(self, face):
         """What the face puts over the bare ice (see themes.daytona._face_over)."""
         from themes.daytona import _face_over
-        bare = np.asarray(self.rest.crop((0, TOP, WIDTH, HEIGHT)))
+        self.on_empty, self.crowd = _hardly_anybody_in(), None         # which picture it's on
+        bare = np.asarray((self.empty if self.on_empty else self.rest).crop((0, TOP, WIDTH, HEIGHT)))
         # the dial's lamp may be a hair up or down: match it, or the whole rink would count as "different"
         a, b = float(face[96:, 150:200].mean()), float(bare[96:, 150:200].mean())
         k = a / b if b > 1 and 0.6 < a / b < 1.2 else 1.0
@@ -647,30 +721,95 @@ class Ice:
         self.base = Image.fromarray(bare) if self.dim is None else Image.fromarray(bare).point(dim)
         self.over = _face_over(face, np.asarray(self.base, dtype=np.int16))
 
-    def draw(self, frame, paint, light=None, jump=False):
-        """paint(picture) puts things on the ice (its rows start at TOP)."""
-        box = (0, TOP, WIDTH, HEIGHT)
+    def _seat(self, crowd):
+        """Put this many people in (0 to CROWD_STEPS): work out what has to go over the picture the face is on."""
+        cut = crowd * 255 // CROWD_STEPS
+        here = self.line.point(lambda v: 255 if 0 < v <= cut else 0)
+        gone = self.line.point(lambda v: 255 if v > cut else 0)
+        over, where = (self.rest, here) if self.on_empty else (self.empty, gone)
+        parts = (0, 0, WIDTH, TOP), (0, TOP, WIDTH, HEIGHT)
+        lit = (lambda im: im) if self.dim is None else (lambda im: im.point(self.dim))
+        self.crowd = crowd
+        self.seats = [(lit(over.crop(b)), where.crop(b)) for b in parts] if where.getbbox() else None
+        up = ImageChops.subtract(self.jump, gone)
+        self.jumping = [(lit(self.up.crop(b)), up.crop(b)) for b in parts]
+
+    def draw(self, frame, paint, light=None, jump=False, crowd=CROWD_STEPS, lamps=None, still=None):
+        """paint(picture) puts things on the ice (its rows start at TOP). lamps: the house lights,
+        as something to multiply the screen by, or None for all of them on. still: a name for the
+        picture when nothing's moving in it, so the same one can go up again for next to nothing."""
+        upper, box = (0, 0, WIDTH, TOP), (0, TOP, WIDTH, HEIGHT)
         face = np.asarray(frame.crop(box))
         key = zlib.crc32(face[::3].tobytes())
         if key != self.face_key:
             self._take_apart(face)
             self.face_key = key
+        if crowd != self.crowd:
+            self._seat(crowd)
+        if self.seats is not None:
+            frame.paste(self.seats[0][0], (0, 0), self.seats[0][1])
+        still = still and (still, key, crowd)
+        if still and self.last_still and self.last_still[0] == still:
+            if lamps is not None:
+                frame.paste(ImageChops.multiply(frame.crop(upper), lamps.crop(upper)), (0, 0))
+            frame.paste(self.last_still[1], (0, TOP))
+            return
         pic = self.base.copy()
+        if self.seats is not None:
+            pic.paste(self.seats[1][0], (0, 0), self.seats[1][1])
         if jump:
-            pic.paste(self.up.crop(box), (0, 0), self.jump.crop(box))
-            upper = (0, 0, WIDTH, TOP)
-            frame.paste(self.up.crop(upper), (0, 0), self.jump.crop(upper))
+            frame.paste(self.jumping[0][0], (0, 0), self.jumping[0][1])
+            pic.paste(self.jumping[1][0], (0, 0), self.jumping[1][1])
         if light is not None:
             pic = ImageChops.lighter(pic, light.crop(box))
-            upper = (0, 0, WIDTH, TOP)
             frame.paste(ImageChops.lighter(frame.crop(upper), light.crop(upper)), (0, 0))
         paint(pic)
+        if lamps is not None:
+            pic = ImageChops.multiply(pic, lamps.crop(box))
+            frame.paste(ImageChops.multiply(frame.crop(upper), lamps.crop(upper)), (0, 0))
         pic.paste(self.base, (0, 0), self.board)              # the scoreboard's in front
         flat = np.array(pic).reshape(-1, 3)
         hard, colour, soft, add, mul = self.over
         flat[soft] = np.clip((add + mul * flat[soft]) >> 8, 0, 255)
         flat[hard] = colour
-        frame.paste(Image.fromarray(flat.reshape(HEIGHT - TOP, WIDTH, 3)), (0, TOP))
+        done = Image.fromarray(flat.reshape(HEIGHT - TOP, WIDTH, 3))
+        frame.paste(done, (0, TOP))
+        self.last_still = (still, done) if still else None
+
+
+def _house_lights():
+    """The building with the lights down (L, to multiply by): the scoreboard and ON AIR stay lit."""
+    if "house" not in _wave_cache:
+        m = np.full((HEIGHT, WIDTH), 96, dtype=np.uint8)
+        m[:28] = 170
+        ice = Image.new("L", (WIDTH, HEIGHT), 0)
+        ImageDraw.Draw(ice).polygon([rink.spot(*p)[:2] for p in rink._lap(0.01)], fill=255)
+        m[np.asarray(ice) > 0] = 104
+        sign = Image.new("L", (WIDTH, HEIGHT), 0)
+        ImageDraw.Draw(sign).rounded_rectangle([402, 23, 455, 39], radius=8, fill=255)
+        m = np.maximum(m, np.asarray(sign.filter(ImageFilter.GaussianBlur(3.5)).point(lambda v: min(255, v * 5 // 4))))
+        m[np.asarray(_board_mask()) > 0] = 255
+        _wave_cache["house"] = Image.fromarray(m)
+    return _wave_cache["house"]
+
+
+def _spotlights(spots):
+    """The lights down but for these: [(x, y, how far across)], in feet on the ice."""
+    m = _house_lights().copy()
+    for x, y, across in spots:
+        sx, sy, px = rink.spot(x, y)
+        w = max(16, int(across * px / 8) * 8)
+        key = ("spot", w)
+        if key not in _wave_cache:
+            t = Image.new("L", (w // 2 + 8, w // 3 + 8), 0)
+            ImageDraw.Draw(t).ellipse([4, 4, w // 2 + 3, w // 3 + 3], fill=255)
+            _wave_cache[key] = t.filter(ImageFilter.GaussianBlur(2)).resize((w + 16, int((w // 3 + 8) * 1.24)), Image.BICUBIC)
+        t = _wave_cache[key]
+        box = (int(sx - t.width / 2), int(sy - t.height / 2))
+        box += (box[0] + t.width, box[1] + t.height)
+        m.paste(ImageChops.lighter(m.crop(box), t), box)
+    m.paste(255, (0, 0), _board_mask())
+    return Image.merge("RGB", (m, m, m))
 
 
 # ======================================================================
@@ -714,18 +853,20 @@ def _light_goal_lamp(frame, end, top=0):
 
 
 class Decor:
-    """Game day: the teams, the goal, the resurfacer and the panel over the clock."""
+    """Game day: the building through the evening, the teams, the goal, the resurfacer and the panel over the clock."""
 
     def __init__(self):
         self.gust = Gust([("confetti", (247, 73, 2)), ("confetti", (24, 24, 26)), ("confetti", (250, 250, 246)), ("streamer", (247, 73, 2)), ("streamer", (24, 24, 26))])      # blows across the screen - and the one thing over album art
         self.ice = Ice()
         self.game = rink.Game()
+        self.tape = gametape.Tape()     # the real game, lined up with the TV
         self.kits = self.kits_for = None
         self.lamps_until = 0.0          # boot: the goal lights flash once
         self.last = 0.0                 # when the ice was last drawn
         self.preview_t0 = None
         self.break_over = None          # when the last intermission finished (the fresh ice fades)
         self.flames_at = None           # when the flames went up
+        self.over_for = self.over_at = self.bows_at = None      # which game's finished, when, and when the three stars started
         self.scene = None
 
     def busy(self):
@@ -733,15 +874,18 @@ class Decor:
         now = time.time()
         return now < _goal_until or now < self.lamps_until
 
+    def _skating(self):
+        return self.scene in FAST or self.scene in ("anthem", "set") and not self.game.still()
+
     def fps(self):
-        if self.scene in ("warm", "play", "won"):
+        if self._skating():
             return PLAY_FPS
-        return (PLAY_FPS if self.preview_t0 is not None else MACHINE_FPS) if self.scene == "break" else 0
+        return (PLAY_FPS if self.preview_t0 is not None else MACHINE_FPS) if self.scene in ("break", "flood") else 0
 
     def hold_face(self):
         """While they skate the main loop keeps the face it already built, but for real
         changes (the minute, the score) - rebuilding it is what would make them hitch."""
-        return self.scene in ("warm", "play", "won")
+        return self._skating()
 
     def _dress(self, us, them, home):
         if self.kits_for != (us, them, home):
@@ -749,39 +893,120 @@ class Decor:
             self.kits = (rink.sweater(us, home), rink.sweater(them, not home))
             threading.Thread(target=rink.warm_up_pictures, args=(self.kits, lambda: time.sleep(0.02)), daemon=True, name="sweaters").start()
 
-    def _what(self, now, g):
-        """What's going on: (scene, how far through an intermission it is, panel text)."""
-        state = g.get("state") if g else None
-        real = g is not None and (state in nhl.LIVE_STATES + nhl.FINAL_STATES or g["start_ts"] - now < 3600)
-        if not real and _theme_forced(NAME):
-            if self.preview_t0 is None:
-                self.preview_t0 = now
-            t = (now - self.preview_t0) % sum(s for _, s in PREVIEW)
-            for name, secs in PREVIEW:
-                if t < secs:
-                    break
-                t -= secs
-            if name == "play":
-                to_go = PREVIEW_GOAL - t
-                whole = int((now - self.preview_t0) // sum(s for _, s in PREVIEW))
-                self.game.goals_coming([(self.game.t + to_go, 0, ("preview", whole))] if to_go > -1 else [])
-                if -0.5 < to_go <= 0 and now > _goal_until:
-                    _start_goal(now, 9.0)
-                left = int(522 - t)
-                return name, None, ("SHOTS 24-19", "%d:%02d" % (left // 60, left % 60))
-            return name, t / secs, (("PREVIEW", "") if name == "warm" else ("SHOTS 26-19", ""))
+    # -- what's going on -------------------------------------------------
+    def _evening(self, now, g):
+        if _theme_forced(NAME) and nhl.theme_game(now) is None:          # picked with the knob, and it isn't game time
+            return self._preview(now)
         self.preview_t0 = None
         if g is None:
-            return "play", None, ("", "")
+            return Evening("play")
         text = _panel_text(g, now)
-        if state in nhl.FINAL_STATES:
-            return ("won" if (g.get("us") or 0) > (g.get("them") or 0) else "empty"), None, text
-        if state in nhl.LIVE_STATES:
+        if g.get("state") in nhl.FINAL_STATES:
+            return self._afterwards(now, g, text)
+        if g.get("state") in nhl.LIVE_STATES and not _waiting_for_puck(g):
             left = _intermission_left(g, now)
             if left is not None:
-                return "break", 1.0 - left / max(INTERMISSION_SECONDS, left), text
-            return "play", None, text
-        return "warm", None, text
+                return Evening("break", 1.0 - left / max(INTERMISSION_SECONDS, left), text)
+            return Evening("play", None, text)
+        m = (now - g["start_ts"]) / 60.0
+        crowd = _filling(m)
+        if m < SKATE:
+            return Evening("doors", None, text, crowd)
+        if m < FLOOD:
+            return Evening("warm", None, text, crowd)
+        if m < READY:
+            return Evening("flood", (m - FLOOD) / float(READY - FLOOD), text, crowd)
+        s = (m - INTRO) * 60
+        if s < 0:
+            return Evening("doors", None, text, crowd, True)
+        if s < INTRO_SECONDS:
+            return Evening("intro", s / INTRO_SECONDS, ("LET'S GO FLYERS" if nhl.TEAM == "PHI" else "HERE THEY COME", ""), crowd, True)
+        if s < INTRO_SECONDS + ANTHEM_SECONDS:
+            return Evening("anthem", None, ("NATIONAL ANTHEM", ""), crowd, True)
+        return Evening("set", None, text, crowd, True)
+
+    def _afterwards(self, now, g, text):
+        won = (g.get("us") or 0) > (g.get("them") or 0)
+        if self.over_for != g["id"]:                    # just now - or, if the radio's only just come on, when it was
+            self.over_for, self.bows_at = g["id"], None
+            saw_it = self.scene in ("play", "break") and now - self.last < AWAY
+            self.over_at = now if saw_it else g.get("updated") or g["start_ts"] + nhl.GAME_LASTS
+        gone = now - self.over_at
+        m, stars = gone / 60.0, nhl.stars(g["id"])
+        crowd = _emptying(m, won)
+        if self.bows_at is None and stars and (40 if won else 12) < gone < 1200:
+            self.bows_at = now
+        if self.bows_at is not None and now - self.bows_at < len(stars) * STAR_SECONDS:
+            turn = (now - self.bows_at) / STAR_SECONDS
+            which, name, *who = stars[len(stars) - 1 - int(turn)]                # third, second, first
+            return Evening("stars", turn % 1.0, (f"{ORDINAL.get(which, '')} STAR", name), crowd, False, who)
+        part = int(now) % 24                             # and their names again now and then
+        if part >= 12 and self.bows_at is not None and stars:
+            which, name = stars[min(len(stars) - 1, (part - 12) // 4)][:2]
+            text = f"{ORDINAL.get(which, '')} STAR", name
+        if won and gone < 150:
+            return Evening("won", None, text, crowd)
+        if CLEAN_FROM <= m < CLEAN_TO:
+            return Evening("flood", (m - CLEAN_FROM) / float(CLEAN_TO - CLEAN_FROM), text, crowd)
+        return Evening("doors", None, text, crowd, m >= CLEAN_TO)
+
+    def _preview(self, now):
+        """The whole evening in a couple of minutes, with made-up numbers."""
+        if self.preview_t0 is None or now - self.last > AWAY:
+            self.preview_t0 = now
+        whole = sum(s for _, s in PREVIEW)
+        t = (now - self.preview_t0) % whole
+        for name, secs in PREVIEW:
+            if t < secs:
+                break
+            t -= secs
+        u = t / secs
+        if name == "doors":
+            return Evening("doors", None, ("PREVIEW", ""), u * 0.45)
+        if name == "warm":
+            return Evening("warm", None, ("PREVIEW", ""), 0.45 + u * 0.3)
+        if name == "flood":
+            return Evening("flood", u, ("PREVIEW", ""), 0.75 + u * 0.25)
+        if name == "intro":
+            return Evening("intro", u, ("LET'S GO FLYERS", ""), 1.0, True)
+        if name == "anthem":
+            return Evening("anthem", None, ("NATIONAL ANTHEM", ""), 1.0, True)
+        if name == "play":
+            to_go = PREVIEW_GOAL - t
+            self.game.goals_coming([(self.game.t + to_go, 0, ("preview", self.preview_t0, int((now - self.preview_t0) // whole)))] if to_go > -1 else [])
+            if -0.5 < to_go <= 0 and now > _goal_until:
+                _start_goal(now, 9.0)
+            left = int(522 - t)
+            return Evening("play", None, ("SHOTS 24-19", "%d:%02d" % (left // 60, left % 60)))
+        if name == "stars":
+            turn = t / STAR_SECONDS
+            return Evening("stars", turn % 1.0, (f"{ORDINAL[3 - min(2, int(turn))]} STAR", ""), 1.0, False, ((0, True), (1, False), (0, False))[min(2, int(turn))])
+        if name == "after":
+            return Evening("flood", u, ("FLYERS WIN", "SHOTS 31-27"), (1.0 - min(1.0, u * 1.15)) ** 1.4)
+        return Evening(name, u, ("FLYERS WIN", "SHOTS 31-27") if name == "won" else ("SHOTS 26-19", ""))
+
+    def _follow(self, now, g, ours, theirs):
+        """The game as it's being played: the real plays when there's a list of them, else made up but for the goals.
+        Says what the panel should, if the list knows better."""
+        game, goals = self.game, _goals_on_the_way(now)
+        look = None
+        if g is not None and g.get("source") != "backup" and g.get("period_type") != "SO":
+            look = self.tape.look(now, _goal_delay(now), g["id"], goals)
+        if look is not None:
+            game.way = look.way
+            game.follow([(game.t + when - now, play) for when, play in look.script], look.up, look.running)
+        else:
+            game.follow(None)
+            game.goals_coming([(game.t + due - now, team, name) for due, team, name in goals])
+            game.way = -1 if ((g or {}).get("period") or 1) % 2 == 0 else 1            # they change ends each period
+        for team, n in enumerate((ours, theirs)):
+            if n and not (game.scored and game.scored[1] == team) and not (game.flight and game.flight[4] == "goal"):
+                game.goal_now(team)
+        if look is None:
+            return None
+        us, we_have_a_goalie, them, they_have_a_goalie = look.up
+        box = "" if us == them or not (we_have_a_goalie and they_have_a_goalie) else "PP  " if us > them else "PK  "
+        return "SHOTS %d-%d" % look.shots, box + "%d:%02d" % divmod(int(look.left), 60)
 
     def draw(self, frame, night_mode, t, dt):
         now = time.time()
@@ -789,43 +1014,64 @@ class Decor:
         ours, theirs = _new_goals(now)
         if ours:
             _start_goal(now)
-        scene_was = self.scene
-        self.scene, through, text = self._what(now, g)
+        scene_was, game = self.scene, self.game
+        what = self._evening(now, g)
+        self.scene, text = what.scene, what.text
+        if now - self.last > AWAY:
+            scene_was = None
         step = min(0.2, max(0.0, now - self.last))
         self.last = now
-        game = self.game
-        if self.preview_t0 is None:
-            game.goals_coming([(game.t + due - now, team, name) for due, team, name in _goals_on_the_way(now)])
-            game.way = -1 if ((g or {}).get("period") or 1) % 2 == 0 else 1            # they change ends each period
-            if self.scene == "play":
-                for team, n in enumerate((ours, theirs)):
-                    if n and not (game.scored and game.scored[1] == team) and not (game.flight and game.flight[4] == "goal"):
-                        game.goal_now(team)
         self._dress(nhl.TEAM, (g or {}).get("opponent") or "BOS", (g or {}).get("home", True))
         if self.scene != scene_was:
-            if self.scene == "play" and scene_was not in (None, "play"):
-                game.reset()
-            if self.scene == "play" and scene_was == "warm" and (self.preview_t0 is not None or (g or {}).get("state") in nhl.LIVE_STATES):
+            if self.scene == "play":
+                game.faceoff((0, 0)) if scene_was in ("warm", "intro", "anthem", "set") else game.reset()
+                if what.crowd == 1.0 and scene_was in ("doors", "warm", "flood", "intro", "anthem", "set"):
+                    self.flames_at = now
+            elif self.scene == "intro":
+                game.come_out()
                 self.flames_at = now
-            if scene_was == "break":
+            elif scene_was == "play":
+                game.follow(None)
+            if self.scene == "play" and scene_was in ("break", "flood", "intro", "anthem", "set", "doors"):
                 self.break_over = now
+        if self.scene == "play" and self.preview_t0 is None:
+            text = self._follow(now, g, ours, theirs) or text
         lit = now < _goal_until
         light = _goal_light(now, _goal_envelope(_goal_until - now, _goal_total)) if lit else None
         if self.ice.get_ready():
-            self.ice.draw(frame, lambda pic: self._paint(pic, now, step, through, lit), light, lit and int(now / JUMP_EVERY) % 2 == 0)
+            up = (lit or self.scene == "stars" and what.star[0] == 0) and int(now / JUMP_EVERY) % 2 == 0
+            still = None
+            if not lit and now >= self.lamps_until and (self.scene == "doors" or self.scene in ("anthem", "set") and scene_was == self.scene and game.still()):
+                still = self.scene, what.fresh
+            self.ice.draw(frame, lambda pic: self._paint(pic, now, step, what, lit), light, up, int(round(what.crowd * CROWD_STEPS)), self._lamps(now, what), still)
             if self.flames_at is not None and 0 <= now - self.flames_at < FLAME_BURSTS[-1][0] + FLAME_BURSTS[-1][1]:
                 _draw_flames(frame, now - self.flames_at)
         self._panel(frame, now, text, lit)
         self.gust.maybe_start(now)
         self.gust.draw(frame, night_mode, now)
 
-    def _paint(self, pic, now, step, through, lit):
+    def _lamps(self, now, what):
+        """The house lights: down for the teams coming out, the anthem and the three stars."""
+        if what.scene == "intro":
+            return _spotlights([(-62 * math.cos(now * 1.3), 20 * math.sin(now * 1.9), 34), (58 * math.cos(now * 1.1 + 1), 22 * math.sin(now * 1.6 + 2), 34), (0, 0, 30)])
+        if what.scene == "anthem":
+            if "anthem lamps" not in _wave_cache:
+                _wave_cache["anthem lamps"] = _spotlights([(x, y, 26) for x in (-27, 27) for y in (-26, -9, 9, 26)] + [(0, 0, 24)])
+            return _wave_cache["anthem lamps"]
+        if what.scene == "stars":
+            p = self.game.star(*what.star)
+            return _spotlights([(p.x, p.y, 34)])
+        return None
+
+    def _paint(self, pic, now, step, what, lit):
         """Whatever's on the ice, onto the screen's rows from TOP down."""
-        game = self.game
+        game, scene = self.game, self.scene
         shine = None
-        if self.scene == "break":
-            shine = rink.fresh_ice(through), 1.0
-        elif self.break_over is not None and now - self.break_over < FRESH_ICE_FADE:
+        if scene in ("break", "flood"):
+            shine = rink.fresh_ice(what.through), 1.0
+        elif what.fresh:
+            shine = rink.fresh_ice(1.0), 1.0
+        elif scene == "play" and self.break_over is not None and now - self.break_over < FRESH_ICE_FADE:
             shine = rink.fresh_ice(1.0), 1.0 - (now - self.break_over) / FRESH_ICE_FADE
         if shine is not None:
             mask, k = shine
@@ -833,24 +1079,30 @@ class Decor:
             if k > 0:
                 glossy = ImageChops.screen(pic, Image.new("RGB", pic.size, tuple(int(v * k) for v in (52, 60, 72))))
                 pic.paste(glossy, (0, 0), mask.crop((0, TOP, WIDTH, HEIGHT)))
-        if self.scene == "break":
-            x, y, dx, dy = rink.machine_at(through)
+        if scene in ("break", "flood"):
+            x, y, dx, dy = rink.machine_at(what.through)
             sx, sy, px = rink.spot(x, y)
             w = max(8, int(round(max(0.42, abs(dx)) * MACHINE_FEET * px)))
             h = max(6, int(round(MACHINE_FEET * px * _RESURFACER_H / _RESURFACER_W * 1.05)))
             im = _machine_picture(w, h, dx > 0)
             pic.paste(im, (int(round(sx - w / 2)), int(round(sy - TOP - h * 0.86))), im)
-        elif self.scene in ("warm", "play", "won"):
-            if self.scene == "warm":
+        elif scene == "stars":
+            who = game.star(*what.star)
+            game.bow(step, what.through, who)
+            game.draw(pic, self.kits, TOP, only=who)
+        elif scene != "doors":
+            if scene in ("warm", "intro"):
                 game.warm_up(step)
-            elif self.scene == "won":
+            elif scene in ("anthem", "set"):
+                game.line_up(step, scene == "anthem")
+            elif scene == "won":
                 game.salute(step)
             else:
                 game.step(step)
             if (lit or game.scored is not None and game.t - game.scored[0] < 6) and int(now * 4) % 2 == 0:
                 team = game.scored[1] if game.scored else 0
                 _light_goal_lamp(pic, game.attack(team), TOP)
-            game.draw(pic, self.kits, TOP, (0,) if self.scene == "won" else (0, 1))
+            game.draw(pic, self.kits, TOP, (0,) if scene == "won" else (0, 1))
         if now < self.lamps_until and int(now * 5) % 2 == 0:
             _light_goal_lamp(pic, -1, TOP)
             _light_goal_lamp(pic, 1, TOP)

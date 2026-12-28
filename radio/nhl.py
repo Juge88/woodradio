@@ -12,12 +12,16 @@ What it does:
   * On a game day, from 30 minutes before puck drop until the game is final,
     the live score, period and clock are polled every 30 seconds. No other
     time is the live endpoint touched - and a 429 (rate limit) is honoured.
+  * While it's being played, the NHL's play list too: every faceoff, shot, hit
+    and whistle, with the time on the game clock and the spot on the ice.
+    radio/gametape.py lines it up with the TV, for the little rink to act out.
   * The team logo is downloaded once into cache/ and reused from then on.
 
 Which team: NHL_TEAM = "PHI" by default; add NHL_TEAM = "XXX" to config.py to
 follow another team.
 """
 
+import collections
 import datetime
 import json
 import os
@@ -38,6 +42,8 @@ TEAM = str(NHL_TEAM).upper()
 API = "https://api-web.nhle.com/v1"
 SCHEDULE_URL = API + "/club-schedule-season/{team}/now"
 SCORE_URL = API + "/score/{date}"
+PLAYS_URL = API + "/gamecenter/{id}/play-by-play"
+AFTER_URL = API + "/gamecenter/{id}/landing"        # has the three stars, a few minutes after the horn
 # The backup for the live score only (a different company's servers, so an
 # NHL outage or rate limit doesn't freeze the scoreboard): ESPN's scoreboard.
 BACKUP_URL = "https://site.api.espn.com/apis/site/v2/sports/hockey/nhl/scoreboard?dates={ymd}"
@@ -51,6 +57,8 @@ SCHEDULE_RETRY_SECONDS = 15 * 60
 LIVE_POLL_SECONDS = 30
 LIVE_POLL_PLAYING = 10                # while the puck is actually in play: goals are caught within ~10 s,
                                       # so the goal delay (Settings in the app) lines up with the TV
+PLAYS_POLL_SECONDS = 10               # the play list, in between those (so the game clock's read every 5 s or so)
+STARS_POLL_SECONDS = 60               # the three stars, once it's over, until they're in
 LIVE_BLOCK_MAX = 120                  # during a game, a "slow down" from the NHL holds the radio off this long at most
 BACKUP_AFTER = 45                     # no fresh NHL reading for this long during a game: ask the backup source
 BACKUP_POLL_SECONDS = 20
@@ -70,12 +78,17 @@ LOGO_CACHE = os.path.join(CACHE_DIR, f"team_logo_{TEAM}.png")
 _games = ()              # tuple of parsed games (dicts), season schedule order
 _live = {}               # game id -> latest live fields for that game
 _logo = None             # PIL RGBA image once downloaded
+_plays = {}              # game id -> (when it was read, (Play, ...)): the NHL's play list, in order
+_stars = {}              # game id -> ((which star, name, 0 us / 1 them, a goalie or not), ...)
+_clocks = {}             # game id -> ((when it was read, period, seconds left, running), ...): the game clock, lately
 
 # Worker-side timing (only the worker touches these)
 _next_schedule = 0.0
 _next_live = 0.0
 _next_logo = 0.0
 _next_backup = 0.0
+_next_plays = 0.0
+_next_stars = 0.0
 _blocked_until = 0.0
 _loaded_disk_cache = False
 
@@ -159,6 +172,72 @@ def _parse_live(data, game_id):
                 "updated": time.time(),
             }
     return None
+
+
+# A play: name (its number in the NHL's list), period, left (seconds on the
+# clock), kind, team (0 us, 1 them), x and y (feet from center ice), way (+1 if
+# we shoot at the right-hand net that period), up (our skaters, our goalie in,
+# theirs, their goalie in), why (what a whistle was for, how a shot missed).
+Play = collections.namedtuple("Play", "name period left kind team x y way up why")
+PLAY_KINDS = {"faceoff": "faceoff", "shot-on-goal": "save", "missed-shot": "miss", "blocked-shot": "block", "goal": "goal", "hit": "hit",
+              "giveaway": "giveaway", "takeaway": "takeaway", "stoppage": "whistle", "penalty": "penalty", "period-end": "end"}
+
+
+def _clock_seconds(text):
+    try:
+        mm, ss = str(text).split(":")
+        return int(mm) * 60 + int(ss)
+    except ValueError:
+        return None
+
+
+def _parse_plays(data):
+    """The NHL's play list as Plays, or None if it isn't one of our games."""
+    if not isinstance(data, dict) or not isinstance(data.get("plays"), list):
+        return None
+    home, away = data.get("homeTeam") or {}, data.get("awayTeam") or {}
+    if TEAM not in (home.get("abbrev"), away.get("abbrev")):
+        return None
+    we_are_home = home.get("abbrev") == TEAM
+    our_id = (home if we_are_home else away).get("id")
+    out = []
+    for p in sorted((p for p in data["plays"] if isinstance(p, dict)), key=lambda p: p.get("sortOrder") or 0):
+        kind, period = PLAY_KINDS.get(p.get("typeDescKey")), p.get("periodDescriptor") or {}
+        left = _clock_seconds(p.get("timeRemaining"))
+        if kind is None or left is None or period.get("periodType") == "SO":
+            continue
+        d = p.get("details") or {}
+        owner = d.get("eventOwnerTeamId")
+        x, y = d.get("xCoord"), d.get("yCoord")
+        if kind not in ("whistle", "end") and (owner is None or (kind != "penalty" and (x is None or y is None))):
+            continue
+        home_right = p.get("homeTeamDefendingSide") == "right"
+        up = (5, True, 5, True)
+        code = str(p.get("situationCode") or "")
+        if len(code) == 4 and code.isdigit():        # away goalie, away skaters, home skaters, home goalie
+            theirs, ours = (code[0], code[1]), (code[3], code[2])
+            if not we_are_home:
+                theirs, ours = ours, theirs
+            up = (int(ours[1]), ours[0] == "1", int(theirs[1]), theirs[0] == "1")
+        out.append(Play(p.get("eventId"), period.get("number"), left, kind, None if owner is None else 0 if owner == our_id else 1,
+                        x, y, 1 if home_right != we_are_home else -1, up, d.get("reason") or ""))
+    return tuple(out)
+
+
+def _note_clock(game_id, seen, period, left, running):
+    """Keep the last few minutes of what the game clock said, and when."""
+    global _clocks
+    if period is None or left is None:
+        return
+    new = dict(_clocks)
+    new[game_id] = ((_clocks.get(game_id) or ()) + ((seen, period, left, bool(running)),))[-90:]
+    _clocks = new
+
+
+def play_list(game_id):
+    """(when it was last read, the Plays, the clock readings), or None before there are any."""
+    got = _plays.get(game_id)
+    return None if got is None else (got[0], got[1], _clocks.get(game_id) or ())
 
 
 def _parse_backup(data, game):
@@ -263,7 +342,9 @@ def next_game(now=None):
 
 
 THEME_LEAD = 3600          # the game-day look comes on this long before puck drop
-THEME_TAIL = 1800          # ...and stays this long after the final horn (if that's past midnight)
+THEME_TAIL = 2.5 * 3600    # ...and stays this long after the final horn - but not past midnight,
+THEME_TAIL_LATE = 1800     # unless the horn went about then: it always gets this long
+GAME_LASTS = 160 * 60      # about how long a game takes, for when nobody saw it end (the radio was off)
 LIVE_STALE = 600           # a live reading older than this no longer proves the game is still on
 
 
@@ -274,28 +355,22 @@ def _midnight_after(dt):
 def theme_game(now=None):
     """The game the game-day look is for right now, or None.
 
-    On from an hour before puck drop until midnight - or, if the game runs
-    long, until half an hour after the final horn. Before that window it's
-    just a normal day. A game that started last evening and is still going
-    after midnight counts too."""
+    On from an hour before puck drop until two and a half hours after the
+    final horn (midnight at the latest - or, if the game runs long, half an
+    hour after the horn). Any other time it's just a normal day. A game that
+    started last evening and is still going after midnight counts too."""
     now = now if now is not None else time.time()
     today = datetime.datetime.fromtimestamp(now).date()
     for day in (today, today - datetime.timedelta(days=1)):
         g = game_on(day)
-        if g is None:
+        if g is None or now < g["start_ts"] - THEME_LEAD:
             continue
-        start = g["start_ts"]
-        if now < start - THEME_LEAD:
-            continue
-        until = _midnight_after(g["start_local"])
         state = g.get("state")
-        if state in FINAL_STATES:
-            ended = g.get("updated")           # the poll that saw it go final
-            if ended:
-                until = max(until, ended + THEME_TAIL)
-        elif state in LIVE_STATES and now - (g.get("updated") or 0) < LIVE_STALE:
+        if state in LIVE_STATES and now - (g.get("updated") or 0) < LIVE_STALE:
             return g                           # still being played, whatever the hour
-        if now < until:
+        ended = g.get("updated") if state in FINAL_STATES else None      # the poll that saw it go final
+        ended = ended or g["start_ts"] + GAME_LASTS
+        if now < min(ended + THEME_TAIL, max(_midnight_after(g["start_local"]), ended + THEME_TAIL_LATE)):
             return g
     return None
 
@@ -427,9 +502,51 @@ def _live_game_to_poll(now):
 
 def _publish_live(g, live):
     global _live
+    if live["state"] in FINAL_STATES:
+        before = (_live.get(g["id"]) or {}).get("updated") or 0
+        if live["updated"] - before > LIVE_STALE:      # nobody was looking when it ended: go by how long games take
+            live = dict(live, updated=min(live["updated"], max(before, g["start_ts"] + GAME_LASTS)))
     new = dict(_live)
     new[g["id"]] = live
     _live = new
+
+
+def stars(game_id):
+    """The three stars, once they've been picked: ((1, "F. NAZAR", 1, False), ...) - which one, his name, 0 us / 1 them, a goalie or not."""
+    return _stars.get(game_id) or ()
+
+
+def _parse_stars(data):
+    def words(v):
+        return str((v.get("default") if isinstance(v, dict) else v) or "")
+    rows = (data.get("summary") or {}).get("threeStars") if isinstance(data, dict) else None
+    out = [(r.get("star") or i + 1, words(r.get("name")).upper(), 0 if words(r.get("teamAbbrev")) == TEAM else 1, r.get("position") == "G")
+           for i, r in enumerate(rows or ()) if isinstance(r, dict) and words(r.get("name"))]
+    return tuple(sorted(out))[:3]
+
+
+def _refresh_stars(g):
+    global _stars
+    found = _parse_stars(_get_json(AFTER_URL.format(id=g["id"]), "stars", max_block=LIVE_BLOCK_MAX))
+    if found:
+        _log_recovered("stars", "NHL three stars are in.")
+        _stars = {g["id"]: found}
+
+
+def _refresh_plays(g):
+    global _plays
+    data = _get_json(PLAYS_URL.format(id=g["id"]), "plays", max_block=LIVE_BLOCK_MAX)
+    plays = _parse_plays(data) if data is not None else None
+    if plays is None:
+        return False
+    _log_recovered("plays", "NHL play list working again.")
+    seen, clock = time.time(), data.get("clock") or {}
+    if data.get("gameState") in LIVE_STATES and not clock.get("inIntermission"):
+        _note_clock(g["id"], seen, (data.get("periodDescriptor") or {}).get("number"), _clock_seconds(clock.get("timeRemaining")), clock.get("running"))
+    new = dict(_plays)
+    new[g["id"]] = (seen, plays)
+    _plays = new
+    return True
 
 
 def _refresh_live(g):
@@ -442,6 +559,8 @@ def _refresh_live(g):
     _log_recovered("live", "NHL live score working again.")
     _log_recovered("backup-used", "NHL live score is back - done with the backup.")
     _nhl_live_ok[g["id"]] = live["updated"]
+    if live["state"] in LIVE_STATES and not live["intermission"]:
+        _note_clock(g["id"], live["updated"], live["period"], _clock_seconds(live["clock"]), live["clock_running"])
     _publish_live(g, live)
     return True
 
@@ -478,7 +597,7 @@ def _refresh_backup(g, now):
 def tick(now=None):
     """Do whatever's due. Called from the network worker; returns how many
     seconds until it next needs calling."""
-    global _next_schedule, _next_live, _next_logo, _next_backup
+    global _next_schedule, _next_live, _next_logo, _next_backup, _next_plays, _next_stars
     now = now if now is not None else time.time()
     if not _loaded_disk_cache:
         _load_disk_cache()
@@ -510,13 +629,31 @@ def tick(now=None):
         if now >= g["start_ts"] and now >= _next_backup and _live_age(g, time.time()) > BACKUP_AFTER:
             _refresh_backup(g, now)
             _next_backup = now + BACKUP_POLL_SECONDS
+        if not playing or _next_plays < now:
+            _next_plays = now + PLAYS_POLL_SECONDS / 2       # halfway to the next look at the score
+        if answered and (_live.get(g["id"]) or {}).get("state") in FINAL_STATES:
+            _refresh_plays(g)                                # it's just finished: how it ended
+    elif g is not None and now >= _next_plays and g.get("state") in LIVE_STATES:
+        answered = _refresh_plays(g)
+        _next_plays = now + (PLAYS_POLL_SECONDS if answered and not g.get("intermission") else LIVE_POLL_SECONDS)
+
+    over = theme_game(now)
+    if over is not None and (over.get("state") not in FINAL_STATES or over["id"] in _stars):
+        over = None
+    if over is not None and now >= _next_stars:
+        _refresh_stars(over)
+        _next_stars = now + (STARS_POLL_SECONDS if now - (over.get("updated") or 0) < 2700 else 900)
 
     waits = [_next_schedule - now]
+    if over is not None:
+        waits.append(_next_stars - now)
     if _logo is None:
         waits.append(_next_logo - now)
     g = _live_game_to_poll(now)
     if g is not None:
         waits.append(_next_live - now)
+        if g.get("state") in LIVE_STATES:
+            waits.append(_next_plays - now)
     else:
         # sleep until this game's (or the next game's) polling window opens
         upcoming = next_game(now)
