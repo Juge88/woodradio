@@ -13,6 +13,7 @@ from radio.spotify import (_pause_radio_if_playing, _playback_on_radio,
 from radio.state import _net_wake
 from radio.weather import _net_update_weather, FORECAST_POLL_SECONDS, get_forecast
 import radio.nascar as nascar
+import radio.race as race
 import radio.nowplaying as nowplaying
 import radio.nhl as nhl
 import radio.spotify as spotify
@@ -179,6 +180,7 @@ def _network_worker_loop(wifi_ok_at_start, weather_ok_at_start):
     next_device_check = start + 60   # is the radio still in Spotify's device list?
     next_nhl = start + 20          # game-day data: shortly after boot, then as nhl.tick() asks
     next_nascar = start + 40       # Daytona race dates: same idea, nascar.tick()
+    next_race = start + 30         # race days, and the race itself: race.tick()
     last_spotify_attempt = 0.0
     spotify_backoff_until = 0.0
     sleep_gen_seen = None
@@ -230,6 +232,13 @@ def _network_worker_loop(wifi_ok_at_start, weather_ok_at_start):
                 except Exception as e:
                     print(f"Race-date update error (continuing): {e}")
                     next_nascar = time.time() + 900
+
+            if now >= next_race:
+                try:
+                    next_race = time.time() + race.tick()
+                except Exception as e:
+                    print(f"Race day update error (continuing): {e}")
+                    next_race = time.time() + 120
 
             # Is the radio still listed as a Spotify device? (raspotify can
             # quietly drop out after a network blip - see restart_receiver.)

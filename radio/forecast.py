@@ -6,6 +6,7 @@ import math
 from radio.display import WIDTH
 from radio.gfx import CREAM, CREAM_DIM, draw_crisp_text, fonts, INK_BLACK, INK_DIM
 from radio.look import CRISP
+import themes
 
 _forecast_icon_cache = {}
 
@@ -105,6 +106,10 @@ def _small_icon(icon, condition, night_mode, size):
     return small
 
 
+PLATE = (7, 215, WIDTH - 7, 269)
+PLATE_LOOK = {True: ((74, 80, 98), (14, 16, 24)), False: ((132, 146, 168), (238, 243, 249))}         # night or day: its edge, and what it's filled with
+
+
 def draw_forecast_overlay(canvas, night_mode, forecast):
     """Drawn in place of the temperature gauge (which the caller has faded
     out via gauge_alpha=0.0) rather than as a separate screen - no new
@@ -122,6 +127,11 @@ def draw_forecast_overlay(canvas, night_mode, forecast):
     if not forecast:
         return
     d = ImageDraw.Draw(canvas)
+    if getattr(themes.look_theme(), "FORECAST_PLATE", False):      # a busy, bright scene: a board of its own to go on
+        x0, y0, x1, y1 = PLATE
+        edge, fill = PLATE_LOOK[bool(night_mode)]
+        d.rounded_rectangle([x0, y0, x1 - 1, y1 - 1], radius=6, fill=fill, outline=edge)
+        d.line([x0 + 8, y0 + 1, x1 - 9, y0 + 1], fill=edge)
     col_dim = CREAM_DIM if night_mode else INK_DIM
     col_main = CREAM if night_mode else INK_BLACK
     label_font = fonts["status"]

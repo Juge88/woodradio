@@ -31,6 +31,7 @@ THEME_CYCLE = [
     ("birthday", False), ("birthday", True),
     ("flyers", True),                    # night only - see flyers.ALWAYS_NIGHT
     ("daytona", False), ("daytona", True),
+    ("raceday", None),                   # its own day and night - see raceday.is_night
     ("indy", False), ("indy", True),
 ]
 _theme_override = None

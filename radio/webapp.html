@@ -198,7 +198,7 @@ dialog.sheet[open] .sheet-in{animation:rise .22s ease-out}
 #mixes.editing .icon-btn{width:38px;height:38px}
 
 /* ---------- Themes ---------- */
-.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}
+.tiles{display:grid;grid-template-columns:1fr 1fr;grid-auto-flow:dense;gap:10px;margin-top:16px}
 .tile{position:relative;height:96px;border-radius:22px;padding:14px 16px;display:flex;flex-direction:column;justify-content:flex-end;
   overflow:hidden;transition:transform .12s ease;box-shadow:inset 0 0 0 1px rgba(250,240,225,.07)}
 .tile:active{transform:scale(.97)}
@@ -207,6 +207,8 @@ dialog.sheet[open] .sheet-in{animation:rise .22s ease-out}
 .tile .d{font-size:12.5px;opacity:.92;margin-top:3px}
 .tile.on{box-shadow:inset 0 0 0 1px rgba(250,240,225,.07),0 0 0 2px var(--face),0 0 0 4px var(--needle)}
 .tile .lamp{position:absolute;top:14px;right:14px}
+.tracks{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px;padding:6px 0 12px}
+.tracks .chip.on{background:var(--needle);color:#fff}
 
 /* ---------- More ---------- */
 .mi{width:40px;height:40px;border-radius:50%;background:var(--raise2);display:grid;place-items:center;color:var(--ink2);flex:none}
@@ -442,9 +444,9 @@ dialog[open] .sheet-in{animation:rise .22s ease-out}
           <div class="rangerow"><input type="range" class="r" min="5" max="60" id="q-max" aria-label="Quiet hours maximum volume"><span class="num" id="q-max-n"></span></div>
         </div>
       </div>
-      <h2 class="stitle">Flyers goal delay</h2>
-      <div class="group pad"><div class="rangerow"><input type="range" class="r" min="0" max="90" step="5" id="s-goal" aria-label="Flyers goal delay in seconds"><span class="num" id="s-goal-n"></span></div>
-        <p class="cap" style="margin:6px 0 0">Seconds the goal light waits so it doesn't beat the TV.</p></div>
+      <h2 class="stitle">TV delay</h2>
+      <div class="group pad"><div class="rangerow"><input type="range" class="r" min="0" max="90" step="5" id="s-goal" aria-label="TV delay in seconds"><span class="num" id="s-goal-n"></span></div>
+        <p class="cap" style="margin:6px 0 0">Seconds the Flyers' goals and the race cars wait, so they don't beat the TV.</p></div>
       <h2 class="stitle">Weather</h2>
       <div class="group">
         <label class="li"><span class="grow"><span class="t">Weather on the screen</span><span class="s">Rain, storms, snow and wind from the real weather, everywhere on the screen.</span></span><input type="checkbox" class="switch" id="w-fx" onchange="saveWeatherFx()"></label>
@@ -958,6 +960,7 @@ const PAL = {
   birthday:{n:[[30,12,34],[78,34,76],[255,216,172]], d:[[250,244,234],[255,252,246],[118,36,88]]},
   flyers:{n:[[9,8,8],[44,24,14],[255,104,34]], d:null},
   daytona:{n:[[8,12,30],[26,32,64],[250,240,214]], d:[[146,192,232],[212,230,248],[22,34,70]]},
+  raceday:{n:[[96,160,220],[84,152,72],[255,240,204]], d:null},
   indy:{n:[[8,12,30],[26,32,64],[250,240,214]], d:[[146,192,232],[212,230,248],[22,34,70]]},
 };
 let th = null;
@@ -966,9 +969,9 @@ async function loadThemes(){
   const dn = [[null,"Real time"],[false,"Day"],[true,"Night"]];
   $("#daynight").innerHTML = dn.map(([v,l]) => `<button class="${th.night === v ? "on" : ""}" onclick="setTheme(th.override, ${v})">${l}</button>`).join("");
   const night = th.night !== false;
-  $("#themes").innerHTML = th.themes.map(t => tile(t, night)).join("");
-  const showing = th.themes.find(t => t.id === th.showing);
-  $("#theme-now").textContent = `On the radio now: ${showing ? showing.name : "Plain"}` + (th.override === null && th.night === null ? ", picked by the calendar." : ".");
+  $("#themes").innerHTML = th.themes.map(t => tile(t, night) + (t.id === "raceday" && th.tracks ? tracks() : "")).join("");
+  const showing = th.themes.find(t => t.id === th.showing), at = th.tracks && th.tracks.find(t => t.id === th.track);
+  $("#theme-now").textContent = `On the radio now: ${showing ? showing.name : "Plain"}${at ? ", " + title(at.name) : ""}` + (th.override === null && th.night === null ? ", picked by the calendar." : ".");
 }
 function tile(t, night){
   const auto = t.id === null, key = auto ? (th.showing || "off") : t.id;
@@ -976,13 +979,24 @@ function tile(t, night){
   const [bg, glow, ink] = (night || !p.d) ? p.n : p.d;
   const rgb = a => `rgb(${a.join(",")})`;
   const on = th.override === t.id;
-  const sub = auto ? "Follows the calendar" : t.id === "flyers" ? "Night only" : "";
+  const sub = auto ? "Follows the calendar" : t.id === "flyers" ? "Night only" : t.id === "raceday" ? (on ? "Pick a track" : "Every track on the schedule") : "";
   return `<button class="tile ${auto ? "wide" : ""} ${on ? "on" : ""}" aria-pressed="${on}"
      style="background:radial-gradient(130% 120% at 18% 125%, ${rgb(glow)} 0%, ${rgb(bg)} 70%);color:${rgb(ink)}"
      onclick="setTheme(${t.id === null ? "null" : `'${t.id}'`}, th.night)">
      ${on ? '<span class="lamp on"></span>' : ""}<span class="n">${esc(t.name)}</span>${sub ? `<span class="d">${sub}</span>` : ""}</button>`;
 }
-async function setTheme(theme, night){ try{ th = await api("/api/themes", {theme, night}); loadThemes(); toast("It's on the radio now."); }catch(e){ toast(e.message); } }
+async function setTheme(theme, night, track){
+  try{
+    const was = theme === "raceday" && track === undefined && th.override === "raceday" ? th.track : track;      // Day / Night: the same track
+    th = await api("/api/themes", {theme, night, track:was}); await loadThemes();
+    const at = th.tracks && th.tracks.find(t => t.id === th.track);
+    toast(at && night === true && !at.night ? `${title(at.name)} has no lights, so it's daytime there.` : "It's on the radio now.");
+  }catch(e){ toast(e.message); }
+}
+const title = s => s.toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase()).replace("Cota", "COTA");
+function tracks(){                                           // race day: which one to show off, the next race first
+  return `<div class="tracks" role="group" aria-label="Pick a track">${th.tracks.map(t => `<button class="chip ${t.id === th.track ? "on" : ""}" aria-pressed="${t.id === th.track}" onclick="setTheme('raceday', th.night, '${t.id}')">${title(t.name)}</button>`).join("")}</div>`;
+}
 
 // ---------- Spotify sign-in (Spotify ends it every six months)
 const SIGNED_OUT = "Spotify needs signing in again";

@@ -23,19 +23,19 @@ import random
 import time
 
 from themes import (birthday, christmas, daytona, easter, fathersday, flyers, halloween, indy, july4, mothersday,
-                    newyear, stpats, thanksgiving, valentines)
+                    newyear, raceday, stpats, thanksgiving, valentines)
 from themes import base
 
 # Draw order, first to last - a later theme draws over an earlier one if two
 # are ever showing at once (a birthday in December, say).
 ALL = [christmas, newyear, halloween, thanksgiving, valentines, july4, stpats, easter, mothersday, fathersday,
-       birthday, flyers, daytona, indy]
+       birthday, flyers, daytona, indy, raceday]
 
 # When more than one theme is showing, whose pointer and whose colours and scene
 # the face wears - first one showing wins. (A Flyers game night outranks a
 # holiday's month, and so do Daytona and Indy weeks: they're a few hours / a week, the
 # holiday is a month. But see _order(): on the actual holiday, the holiday wins.)
-PRIORITY = [daytona, indy, birthday, flyers, newyear, mothersday, fathersday, valentines, christmas, halloween,
+PRIORITY = [raceday, daytona, indy, birthday, flyers, newyear, mothersday, fathersday, valentines, christmas, halloween,
             thanksgiving, stpats, easter, july4]
 POINTER_PRIORITY = PRIORITY
 LOOK_PRIORITY = PRIORITY
@@ -85,11 +85,14 @@ def _order():
 
 def preview_should_yield(override, since, now):
     """True when a theme picked with the knob/app earlier should step aside:
-    a game night has begun since it was picked (and it isn't the game-night
+    a game night (or a race day) has begun since it was picked (and it isn't the game-night
     look itself that was picked)."""
-    if override is None or override == flyers.NAME:
+    if override is None or override in (flyers.NAME, raceday.NAME):
         return False
-    from radio import nhl
+    from radio import nhl, race
+    r = race.race_day(now)
+    if r is not None and since < race.green_flag(r)[0] - race.LOOK_LEAD:
+        return True
     g = nhl.theme_game(now)
     return g is not None and since < nhl.puck_drop(g) - nhl.THEME_LEAD
 

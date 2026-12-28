@@ -161,17 +161,26 @@ def is_night_mode(sunrise_time, sunset_time):
     A manual theme preview (encoder hold+twist) can force day or night
     outright, e.g. to show off a theme's night-glow look without waiting
     for it to actually get dark - that override takes priority here."""
-    if theme_base._night_override is not None:
-        return theme_base._night_override
-    # A theme can be night-only (Flyers game day: the skyline, the bridge
-    # lights and the goal chase are all a night look - and a 7pm Eastern
-    # puck drop is mid-afternoon in California).
+    # A theme can have a day and night of its own (race day: whichever it is at the track, and that's how it's
+    # painted, whatever was picked for the face before it came on), or be night-only (Flyers game day: the
+    # skyline, the bridge lights and the goal chase are all a night look - and a 7pm Eastern puck drop is
+    # mid-afternoon in California).
+    always = False
     try:
         import themes
-        if getattr(themes.look_theme(), "ALWAYS_NIGHT", False):
-            return True
+        theme = themes.look_theme()
+        always = getattr(theme, "ALWAYS_NIGHT", False)
+        own = getattr(theme, "is_night", None)
+        if own is not None:
+            it_is = own()
+            if it_is is not None:
+                return it_is
     except Exception:
         pass
+    if theme_base._night_override is not None:
+        return theme_base._night_override
+    if always:
+        return True
     if sunrise_time is None or sunset_time is None:
         return False
     now = datetime.datetime.now()

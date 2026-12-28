@@ -228,7 +228,9 @@ def face_background(night_mode):
             if snow is not None:                       # snow piled up on the scene (radio/snowpack.py)
                 img = Image.alpha_composite(img, snow)
             img = img.convert("RGB")
-        if night_mode:
+        if getattr(theme, "SMOOTH", False):            # a bright scene: the weave would show in the sky
+            pass
+        elif night_mode:
             img = draw_linen_texture(img, opacity=22)
         else:
             state = random.getstate()
@@ -951,6 +953,8 @@ def render_frame(t, night_progress, gauge_alpha, needle_value, lamp_level, bulb_
                            gauge=gauge_alpha > 0.02 if show_gauge is None else show_gauge,
                            roll=digit_roll_progress, old_minute=old_minute)
     _t0 = time.perf_counter()
+    if getattr(themes.look_theme(), "NO_GAUGE", False):      # race day: the dial's put away
+        gauge_alpha = 0.0
 
     pal = face_palette()
     settled = CRISP and (night_progress <= 0.0 or night_progress >= 1.0)
@@ -1043,22 +1047,25 @@ def render_frame(t, night_progress, gauge_alpha, needle_value, lamp_level, bulb_
             parts = None
         if parts:
             part1, part2 = parts
-    gap = 22 * SCALE
-    date_font = fonts["date"]
-    bbox_p1 = draw.textbbox((0, 0), part1, font=date_font)
-    bbox_p2 = draw.textbbox((0, 0), part2, font=date_font)
-    w1 = bbox_p1[2] - bbox_p1[0]
-    w2 = bbox_p2[2] - bbox_p2[0]
-    total_w2 = w1 + gap + w2
-    start_x2 = (SW - total_w2) / 2
-    date_y = SH / 2 + 26 * SCALE
-    draw.text((start_x2, date_y), part1, font=date_font, fill=dim_color, **small_text_weight(dim_color))
-    draw.text((start_x2 + w1 + gap, date_y), part2, font=date_font, fill=dim_color,
-              **small_text_weight(dim_color))
-    dot_r = 2.2 * SCALE
-    dot_cx = start_x2 + w1 + gap / 2
-    dot_cy = date_y + (bbox_p1[3] - bbox_p1[1]) / 2 + bbox_p1[1]
-    draw.ellipse([dot_cx - dot_r, dot_cy - dot_r, dot_cx + dot_r, dot_cy + dot_r], fill=dim_color)
+    # ...or letter it itself, somewhere else (race day has the track's name up over the clock)
+    letter = getattr(themes.look_theme(), "paint_date_line", None)
+    if letter is None or not letter(draw, part1, part2):
+        gap = 22 * SCALE
+        date_font = fonts["date"]
+        bbox_p1 = draw.textbbox((0, 0), part1, font=date_font)
+        bbox_p2 = draw.textbbox((0, 0), part2, font=date_font)
+        w1 = bbox_p1[2] - bbox_p1[0]
+        w2 = bbox_p2[2] - bbox_p2[0]
+        total_w2 = w1 + gap + w2
+        start_x2 = (SW - total_w2) / 2
+        date_y = SH / 2 + 26 * SCALE
+        draw.text((start_x2, date_y), part1, font=date_font, fill=dim_color, **small_text_weight(dim_color))
+        draw.text((start_x2 + w1 + gap, date_y), part2, font=date_font, fill=dim_color,
+                  **small_text_weight(dim_color))
+        dot_r = 2.2 * SCALE
+        dot_cx = start_x2 + w1 + gap / 2
+        dot_cy = date_y + (bbox_p1[3] - bbox_p1[1]) / 2 + bbox_p1[1]
+        draw.ellipse([dot_cx - dot_r, dot_cy - dot_r, dot_cx + dot_r, dot_cy + dot_r], fill=dim_color)
 
     _t0 = _rf_mark("date_text", _t0)
 

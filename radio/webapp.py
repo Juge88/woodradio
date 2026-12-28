@@ -61,7 +61,8 @@ THEME_LABELS = [
     ("thanksgiving", "Thanksgiving"), ("christmas", "Christmas"), ("newyear", "New Year's"),
     ("valentines", "Valentine's"), ("stpats", "St. Patrick's"), ("easter", "Easter"),
     ("mothersday", "Mother's Day"), ("fathersday", "Father's Day"), ("july4", "4th of July"),
-    ("birthday", "Birthday"), ("flyers", "Flyers game night"), ("daytona", "Daytona"), ("indy", "Indy 500"),
+    ("birthday", "Birthday"), ("flyers", "Flyers game night"), ("daytona", "Daytona"), ("raceday", "Race day"),
+    ("indy", "Indy 500"),
 ]
 
 
@@ -370,9 +371,13 @@ def _mix_action(body):
 # ---------------------------------------------------------------------------
 def _themes():
     owner = themes.look_theme()
-    return {"themes": [{"id": t, "name": n} for t, n in THEME_LABELS],
-            "override": theme_base._theme_override, "night": theme_base._night_override,
-            "showing": getattr(owner, "NAME", None)}
+    out = {"themes": [{"id": t, "name": n} for t, n in THEME_LABELS],
+           "override": theme_base._theme_override, "night": theme_base._night_override,
+           "showing": getattr(owner, "NAME", None)}
+    if out["override"] == "raceday":                       # which track, and what others there are
+        track, night = themes.raceday.previewing()
+        out.update(tracks=themes.raceday.picks(), track=track, night=night)
+    return out
 
 
 def _set_theme(body):
@@ -382,9 +387,12 @@ def _set_theme(body):
         raise ValueError("unknown theme")
     if choice == "flyers":
         night = True                   # game nights are night-only
+    theme_base._theme_override_since = time.time()     # = show off all its animations for a few minutes
+    if choice == "raceday":
+        themes.raceday.pick(body.get("track"), night, theme_base._theme_override_since)
+        night = None                   # a race has its own time of day
     theme_base._theme_override = choice
     theme_base._night_override = night
-    theme_base._theme_override_since = time.time()     # = show off all its animations for a few minutes
     previewing = choice is not None or night is not None
     theme_base._theme_override_expires_at = controls._next_theme_boundary() if previewing else None
     if state.sleeping:
