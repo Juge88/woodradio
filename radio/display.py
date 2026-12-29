@@ -68,6 +68,13 @@ def _init_framebuffer():
 PANEL_RED_GAIN = 1.32
 PANEL_BLUE_GAIN = 0.76
 _RED_LUT = np.clip(np.arange(256, dtype=np.float32) * PANEL_RED_GAIN, 0, 255).astype(np.uint8)
+MOST_RED = 195                 # any more red than this comes out the same on this panel, turned up as it is
+
+
+def even_red(img):
+    """The same picture on the panel, but with no more red in it than shows - so a shadow on something pale takes its red
+    down along with the rest, instead of coming out pink."""
+    return img.point([min(v, MOST_RED) for v in range(256)] + list(range(256)) * 2)
 _BLUE_LUT = np.clip(np.arange(256, dtype=np.float32) * PANEL_BLUE_GAIN, 0, 255).astype(np.uint8)
 
 

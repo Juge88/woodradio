@@ -40,16 +40,12 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 from radio import settings, snowlay, snowpack, wet
-from radio.display import HEIGHT, PANEL_RED_GAIN, WIDTH
+from radio.display import even_red, HEIGHT, WIDTH
 
 WINDY_MPH, GUSTY_MPH = 15, 25
 LIGHTNING_EVERY = (14, 40)      # seconds between bolts in a thunderstorm
 PREVIEW_SECONDS = 90
 SMALL_PRINT = ((178, 184, 300, 214), (0, 216, 480, 250), (398, 20, 456, 42))     # the plain face's date, scale and ON AIR
-# The screen's red is turned up so far that any more than this comes out the same. Brought down to it first (nobody can
-# tell), a shadow on a pale face darkens its red along with the rest, instead of coming out pink.
-MOST_RED = int(math.ceil(255.0 / PANEL_RED_GAIN)) + 1
-EVEN = [min(v, MOST_RED) for v in range(256)] + list(range(256)) * 2
 RAIN_FPS = 10.0                 # the face's speed while it rains - the same as the now-playing screen (main.PLAYING_FPS)
 KINDS = ("rain", "drizzle", "storm", "snow", "wind")
 
@@ -360,7 +356,7 @@ class WeatherFX:
         if kind is None and not wind and not lies and not self.glass.wet():
             self.glass.last = now
             return frame
-        frame = (frame.convert("RGB") if frame.mode != "RGB" else frame).point(EVEN)
+        frame = even_red(frame.convert("RGB") if frame.mode != "RGB" else frame)
         if wind:
             if self.wind_gust is None:
                 self.wind_gust = self._leaves()

@@ -138,7 +138,20 @@ def _needle_frame(base_final, needle_value, night_mode):
     band = downsample(gauge_layer, (WIDTH, max(1, gauge_layer.height // SCALE)))
     frame = base_final.copy()
     frame.paste(band, (0, int(gauge_dy // SCALE)), band)
+    name, at = _name_mask()                              # a holiday's needle stands behind the name, here as on the face
+    frame.paste(base_final.crop(at + (at[0] + name.width, at[1] + name.height)), at, name)
     return frame
+
+
+_name = []
+
+
+def _name_mask():
+    """The name's lettering where it sits on the face: (mask, its corner)."""
+    if not _name:
+        w = LOGO_HOME_WIDTH
+        _name.append((get_logo_mask().resize((w, _logo_height_for(w)), Image.LANCZOS), (int(WIDTH / 2 - w / 2), int(_logo_home_top()))))
+    return _name[0]
 
 
 def _logo_height_for(width):

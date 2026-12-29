@@ -9,7 +9,7 @@ import hashlib
 import os
 import time
 
-from radio.display import downsample, HEIGHT, SAFE_RIGHT, SAFE_TOP, SCALE, SH, SW, WIDTH
+from radio.display import downsample, even_red, HEIGHT, SAFE_RIGHT, SAFE_TOP, SCALE, SH, SW, WIDTH
 from radio.gfx import (_rf_mark, blend_color, build_diffuse_illumination_field, CREAM,
     CREAM_DIM, draw_embossed_text, draw_fine_grain_texture, draw_linen_texture,
     draw_glow_text, draw_rolling_digit, FONT, fonts, get_cached_background, INK_BLACK,
@@ -18,7 +18,7 @@ from radio.gfx import (_rf_mark, blend_color, build_diffuse_illumination_field, 
 from radio.look import CRISP
 import radio.gfx as gfx
 import themes
-from radio import dial, snowpack
+from radio import dial, needles, snowpack
 
 # ======================================================================
 # Logo
@@ -239,7 +239,7 @@ def face_background(night_mode):
             random.setstate(state)
         if len(_theme_bg_cache) >= THEME_BG_CACHE_MAX:
             _theme_bg_cache.clear()
-        _theme_bg_cache[key] = cached = img
+        _theme_bg_cache[key] = cached = even_red(img)
     return cached.copy()
 
 
@@ -621,6 +621,11 @@ def draw_compass_gauge_layer(cx, top_y, radius, needle_display_value, ppd_at_top
     # shape tightly instead of washing the whole area. Small blur radii keep it
     # close in - a broad soft halo reads as ambient haze and disappears.
     needle_cx = cx
+    themed = needles.picture(getattr(themes.pointer_theme(), "NAME", None), bool(night_mode), SCALE)       # a holiday's own (radio/needles.py)
+    if themed is not None:
+        im, (ax, ay) = themed
+        layer.paste(im, (int(round(cx)) - ax, int(round(local_top_y - 4 * SCALE)) - ay), im)
+        return layer, band_top
     if night_mode:
         glow_tile, gox, goy = get_needle_light_tile(
             (235, 130, 78), blur_px=2.4 * SCALE, spread=1.05, intensity=3.0)
@@ -673,8 +678,10 @@ def draw_volume_gauge(frame, value_percent, brightness, night_mode):
     left_x = VOLUME_GAUGE_POINTER_X
     cy = HEIGHT // 2
 
-    patch_w, patch_h = 100, 180
-    patch_origin_x, patch_origin_y = left_x - 26, cy - patch_h // 2
+    themed = needles.picture(getattr(themes.pointer_theme(), "NAME", None), False, PATCH_SCALE, shade=False)
+    over = left_x - 26 if themed is not None else 0          # (a holiday's needle comes in from the edge of the screen)
+    patch_w, patch_h = 100 + over, 180
+    patch_origin_x, patch_origin_y = left_x - 26 - over, cy - patch_h // 2
 
     layer = Image.new("RGBA", (patch_w * PATCH_SCALE, patch_h * PATCH_SCALE), (0, 0, 0, 0))
     draw = ImageDraw.Draw(layer)
@@ -746,7 +753,16 @@ def draw_volume_gauge(frame, value_percent, brightness, night_mode):
     # outline on the pointer itself - the accent red reads fine unaided
     # (and the themed skins bring their own colors), the outline only earns
     # its place on the ticks and numbers.
-    draw_pointer_marker(draw, to_local(left_x - 4, cy), 0.0, PATCH_SCALE, plain="arrow")
+    if themed is not None:
+        im, (ax, ay) = themed
+        im = im.transpose(Image.Transpose.ROTATE_270)         # (what was up points right)
+        tx, ty = to_local(left_x - 2, cy)
+        tip = im.width - (ay + int(needles.TIP * PATCH_SCALE))
+        x, y = int(round(tx - tip)), int(round(ty - ax))
+        im = im.crop((max(0, -x), 0, im.width, im.height))
+        layer.alpha_composite(im, (max(0, x), y))
+    else:
+        draw_pointer_marker(draw, to_local(left_x - 4, cy), 0.0, PATCH_SCALE, plain="arrow")
 
     layer = layer.resize((patch_w, patch_h), Image.LANCZOS)
 
