@@ -1,7 +1,7 @@
 {
-  "version": 92,
-  "url": "https://raw.githubusercontent.com/Juge88/woodradio/updates/woodradio-update-v92.tar.gz",
-  "md5": "81a34bd504d33e85c0219f99e26af9ff",
-  "size": 51658296,
-  "notes": "Race day is ready for the new season. Every car number is fetched again in Daytona 500 week and on race morning, new numbers show up as soon as NASCAR lists them, and Blaney and Hocevar are followed by name whatever cars they're in. A car with a new driver or team is painted plain, in the color of its number, until its new paint is added."
+  "version": 93,
+  "url": "https://raw.githubusercontent.com/Juge88/woodradio/updates/woodradio-update-v93.tar.gz",
+  "md5": "8d6327fdd2ae6bc3e6794570f170f6ff",
+  "size": 51669506,
+  "notes": "New weather. Rain leaves real drops on the glass that run down it, snow piles up on the clock for as long as it's really snowing, and storms have better lightning."
 }
