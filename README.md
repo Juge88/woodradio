@@ -23,6 +23,3 @@ radio and must never be committed.
   © OpenStreetMap contributors, under the
   [Open Database License](https://www.openstreetmap.org/copyright).
 - Car numbers: Barlow, by the Barlow Project Authors, SIL Open Font License 1.1.
-- The race day lettering (`themes/race_assets/race_font.ttf`): Goldman, by the
-  Goldman Project Authors, SIL Open Font License 1.1 (leaned over, and only its
-  capitals and figures: `release/race_art/font.py`).

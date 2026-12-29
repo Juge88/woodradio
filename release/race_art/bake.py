@@ -63,7 +63,7 @@ def pack(pictures, box):
     line = {}; [line.__setitem__(a[1], max(line.get(a[1], 0), a[3])) for a in at]; sheet = Image.new("RGBA", (960, y+n*tall), (0, 0, 0, 0))
     for (parts, x, y), a in zip(rows, at):
         a[6] = line[y]
-        for j, im in enumerate(parts): sheet.paste(Image.merge("RGBA", (im.getchannel("A"),)*4) if n == 4 and j in (1, 2) else im, (x, y+j*line[y]))
+        for j, im in enumerate(parts): sheet.paste(Image.merge("RGBA", (im.getchannel("A"),)*4) if n == 6 and j in (1, 2, 3, 4) else im, (x, y+j*line[y]))
     return sheet, at
 
 

@@ -1,7 +1,8 @@
 """The tracks from a seat in the stands: the front straight sweeping past below, the turns at either end of the screen and the backstretch
 along the horizon - the same way round as his own Daytona (release/daytona_art), off the real maps."""
 from tracks import *
-RACE = os.path.join(HERE, "..", "..", "themes", "race_assets", "race_font.ttf")            # the slanted racing letters (font.py makes them)
+RACE = "/home/juge88/.fonts/Aeroflow-Regular.ttf"            # the radio's own letters (as in radio/gfx.py)
+HEAVY = 88                                                   # how much thicker they're painted on the ground (of 2048)
 SKYS = ((146, 192, 232), (212, 230, 248))                        # his Daytona's own sky
 STEEP = .80                                                       # how much of the turns' banking goes all the way round the far side. (The real backstretches are nearly flat, but then the wall dips between the turns, and drawn this much wider than life it looks like a dent)
 
@@ -52,7 +53,7 @@ class Stands(Track):
         """big letters painted on the grass, their feet towards us"""
         x = 0; marks = []
         from fontTools.ttLib import TTFont; from fontTools.pens.recordingPen import DecomposingRecordingPen
-        tt = TTFont(font); gs, cm = tt.getGlyphSet(), tt.getBestCmap(); up = getattr(tt["OS/2"], "sCapHeight", 0) or 1493
+        tt = TTFont(font); gs, cm = tt.getGlyphSet(), tt.getBestCmap(); box = tt["glyf"][cm[ord("H")]]; up = box.yMax
         for ch in text: g = gs[cm[ord(ch)]]; pen = DecomposingRecordingPen(gs); g.draw(pen); marks.append((x, pen.value)); x += g.width
         q = lambda X, Y: s.P(*ground(s, u+(X/x-.5)*wide, v0+(v1-v0)*Y/up, inner)); c = k.c; c.new_path()
         for ox, ops in marks:
@@ -69,7 +70,10 @@ class Stands(Track):
                         for e in range(1, 7): w = e/6; c.line_to(*q((1-w)**2*last[0]+2*w*(1-w)*m[0]+w*w*z[0], (1-w)**2*last[1]+2*w*(1-w)*m[1]+w*w*z[1]))
                         last = z
                 elif op in ("closePath", "endPath"): c.close_path()
-        c.set_source_rgba(col[0]/255, col[1]/255, col[2]/255, a); c.set_fill_rule(C.FILL_RULE_WINDING); c.fill()
+        c.set_source_rgba(col[0]/255, col[1]/255, col[2]/255, a); c.set_fill_rule(C.FILL_RULE_WINDING)
+        if font != RACE: c.fill(); return
+        (x0, y0), (x1, _), (_, y1) = q(x/2-50, up/2), q(x/2+50, up/2), q(x/2, up/2+50)                    # thin letters: a brush round them, as wide and as flat as the ground looks there
+        c.push_group(); c.set_source_rgba(col[0]/255, col[1]/255, col[2]/255, 1); c.fill_preserve(); c.save(); c.scale(1, max(.05, abs(y1-y0)/max(1e-6, abs(x1-x0)))); c.set_line_width(HEAVY*abs(x1-x0)/100); c.set_line_join(C.LINE_JOIN_ROUND); c.stroke(); c.restore(); c.pop_group_to_source(); c.paint_with_alpha(a)
     def banner(s, k, kind, u, v0, v1, wide, lean=26., inner=26.):
         """one of the flags painted on the grass, on its pole"""
         rows, cols = 6, 14; wave = lambda i, j: (u-wide/2+wide*i/cols+lean*(j/rows-.5), v0+(v1-v0)*(j/rows)+5*math.sin(i/cols*6.3)); pt = lambda i, j: s.P(*ground(s, *wave(i, j), inner))

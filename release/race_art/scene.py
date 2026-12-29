@@ -205,7 +205,7 @@ class Scene:
             u0 = i*wide; v = [min(most or 9e9, t.deep(u0+d, side, s.inner)) for d in (0, wide/2, wide)]; k0 = [(0, v[0]), (wide/2, v[1]), (wide, v[2])]
             if max(v) > 7: s.k.poly([t.P(*ground(t, u0+d, 0, s.inner)) for d, _ in k0]+[t.P(*ground(t, u0+d, q, s.inner)) for d, q in k0[::-1]], a if i % 2 else b)
     def name(s, text, wide, v0=None, v1=None, col=(250, 250, 248), u=0., a=1., glow=None):
-        """the place's name painted on the ground, in the racing letters: v0 and v1, feet in from the apron"""
+        """the place's name painted on the ground, in the radio's letters: v0 and v1, feet in from the apron"""
         d = s.t.deep(u, 22., s.inner); v0, v1 = d*.16 if v0 is None else v0, d*.86 if v1 is None else v1; s.t.words(s.k, text, u, v0, v1, wide, col, RACE, s.inner, a)
         if s.night: s.lit.append(lambda k: s.t.words(k, text, u, v0, v1, wide, glow or mix(col, (40, 44, 70), .10), RACE, s.inner, a))
     def inhabit(s, n=90):

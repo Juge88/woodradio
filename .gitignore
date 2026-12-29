@@ -10,3 +10,6 @@ __pycache__/
 *.bak
 /dist/
 *.tar.gz
+
+# What the radio fetches for itself (logos, car numbers, race results)
+/cache/

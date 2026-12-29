@@ -13,6 +13,8 @@ import os
 
 from PIL import Image, ImageFilter
 
+from radio import badges
+
 ASSETS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "themes", "race_assets")
 TOP = 170                          # the first row anything on the track reaches
 CLOSE = 1.10                       # how near two cars in one lane get, in car lengths
@@ -20,19 +22,51 @@ SLIDE = 0.55                       # how fast they change lanes (of the track's 
 GIVE = 13.0                        # how fast a bunched-up car drops into its slot (pixels a second)
 APRON = -1.45                      # the lane for a car that's in trouble: down off the banking
 
-# Each number's car, near enough: its main colour, and its roof's. (The real ones change their paint most weeks.)
+# Each number's car, in the paint its main sponsor gave it most of 2026 (seen in NASCAR's own previews of the season's
+# races): the back and sides, the roof, the nose and hood, and the stripes. (The real ones change their paint most weeks.)
+WHITE, BLACK = (242, 243, 247), (26, 27, 32)
 PAINT = {
-    "1": ((30, 72, 156), (240, 240, 244)), "2": ((240, 240, 242), (206, 30, 40)), "3": ((30, 30, 34), (206, 176, 96)), "4": ((26, 62, 144), (250, 206, 40)),
-    "5": ((22, 66, 170), (244, 244, 246)), "6": ((34, 50, 96), (206, 212, 222)), "7": ((22, 146, 96), (244, 244, 246)), "8": ((214, 40, 44), (244, 244, 246)),
-    "9": ((18, 64, 156), (250, 206, 40)), "10": ((66, 154, 206), (244, 244, 246)), "11": ((244, 244, 246), (20, 92, 184)), "12": ((216, 246, 34), (28, 52, 190)),
-    "16": ((240, 112, 30), (244, 244, 246)), "17": ((18, 96, 188), (230, 42, 48)), "19": ((40, 42, 48), (240, 122, 32)), "20": ((32, 134, 72), (244, 244, 246)),
-    "21": ((244, 244, 246), (210, 34, 40)), "22": ((250, 196, 20), (214, 34, 38)), "23": ((196, 26, 38), (250, 206, 40)), "24": ((22, 44, 116), (232, 62, 52)),
-    "33": ((34, 96, 66), (244, 244, 246)), "34": ((206, 36, 44), (250, 214, 60)), "35": ((32, 34, 38), (134, 216, 44)), "38": ((32, 114, 186), (250, 214, 60)),
-    "41": ((206, 36, 44), (32, 34, 38)), "42": ((42, 154, 82), (244, 244, 246)), "43": ((100, 178, 224), (230, 52, 52)), "44": ((124, 128, 136), (32, 34, 38)),
-    "45": ((34, 34, 40), (210, 32, 46)), "47": ((22, 84, 176), (244, 244, 246)), "48": ((100, 44, 146), (240, 72, 152)), "51": ((92, 172, 62), (32, 34, 38)),
-    "54": ((40, 42, 46), (64, 184, 74)), "60": ((200, 42, 52), (26, 54, 116)), "67": ((240, 132, 32), (32, 34, 38)), "71": ((240, 142, 42), (26, 54, 116)),
-    "77": ((18, 19, 24), (248, 248, 248)), "78": ((26, 144, 154), (244, 244, 246)), "84": ((42, 190, 220), (26, 54, 116)), "88": ((22, 40, 102), (228, 42, 62)),
-    "97": ((114, 64, 204), (244, 244, 246)),
+    "1": (WHITE, WHITE, (94, 134, 184), (28, 58, 108)),                                    # Busch Light
+    "2": (WHITE, BLACK, WHITE, (208, 32, 42)),                                             # Discount Tire
+    "3": (BLACK, BLACK, (184, 188, 196), (244, 112, 32)),                                  # Bass Pro Shops / Winchester
+    "4": (BLACK, BLACK, (242, 184, 34), (214, 34, 44)),                                    # Rush Truck Centers
+    "5": (WHITE, (28, 66, 158), (28, 66, 158), (222, 40, 48)),                             # HendrickCars.com
+    "6": (WHITE, (0, 138, 74), (0, 138, 74), (222, 36, 46)),                               # Castrol
+    "7": ((62, 104, 212), BLACK, (62, 104, 212), (112, 204, 56)),                          # Freeway Insurance
+    "8": ((30, 42, 110), (92, 196, 60), (92, 196, 60), (250, 226, 60)),                    # Zone
+    "9": (WHITE, (34, 48, 140), (34, 48, 140), (250, 202, 44)),                            # NAPA
+    "10": (BLACK, (216, 36, 44), (216, 36, 44), (216, 36, 44)),                            # Grizzly
+    "11": (WHITE, WHITE, (34, 46, 98), (206, 36, 54)),                                     # National Debt Relief
+    "12": ((216, 246, 34), (216, 246, 34), (216, 246, 34), BLACK),                         # Menards
+    "16": (BLACK, (70, 214, 74), (70, 214, 74), (70, 214, 74)),                            # Grizzly
+    "17": (BLACK, BLACK, (246, 134, 34), (246, 134, 34)),                                  # Body Guard by Fastenal
+    "19": ((62, 60, 58), (228, 74, 42), (228, 74, 42), (232, 206, 90)),                    # Bass Pro Shops
+    "20": ((254, 194, 14), BLACK, (254, 194, 14), BLACK),                                  # DeWalt
+    "21": (WHITE, (216, 48, 42), WHITE, (30, 86, 176)),                                    # Motorcraft / Quick Lane
+    "22": ((252, 206, 20), (252, 206, 20), (224, 42, 36), (224, 42, 36)),                  # Shell Pennzoil
+    "23": ((74, 40, 146), (74, 40, 146), (74, 40, 146), (164, 126, 226)),                  # Xfinity
+    "24": (BLACK, BLACK, (226, 54, 34), (244, 214, 34)),                                   # Axalta
+    "33": ((34, 96, 66), WHITE, (34, 96, 66), WHITE),
+    "34": ((254, 208, 22), (254, 208, 22), (254, 208, 22), (222, 48, 40)),                 # Love's
+    "35": (BLACK, BLACK, BLACK, (146, 222, 36)),                                           # Monster Energy
+    "38": ((36, 82, 186), WHITE, (36, 82, 186), (134, 212, 70)),                           # Aaron's
+    "41": ((146, 150, 160), (214, 40, 48), (214, 40, 48), BLACK),                          # Haas
+    "42": (WHITE, (16, 142, 74), WHITE, (16, 142, 74)),                                    # Dollar Tree
+    "43": (WHITE, WHITE, (32, 132, 200), (126, 202, 72)),                                  # AdventHealth
+    "44": ((134, 26, 38), (134, 26, 38), BLACK, (206, 208, 214)),                          # Built To Work
+    "45": (BLACK, BLACK, BLACK, (238, 32, 86)),                                            # Chumba Casino
+    "47": ((246, 128, 34), BLACK, (246, 128, 34), WHITE),
+    "48": ((98, 46, 158), (98, 46, 158), (98, 46, 158), (224, 226, 60)),                   # Ally
+    "51": (WHITE, WHITE, (52, 82, 188), (52, 82, 188)),                                    # Jacob
+    "54": (BLACK, BLACK, BLACK, (118, 214, 62)),                                           # Monster Energy
+    "60": ((24, 82, 150), WHITE, (24, 82, 150), (72, 172, 224)),                           # Kroger
+    "67": ((214, 240, 48), (214, 240, 48), (214, 240, 48), BLACK),                         # Robinhood
+    "71": ((226, 58, 52), (226, 58, 52), (38, 52, 136), WHITE),                            # Modo Casino
+    "77": ((18, 19, 24), (248, 248, 248), (248, 248, 248), (226, 24, 34)),                 # Chili's
+    "78": ((26, 144, 154), WHITE, (26, 144, 154), WHITE),
+    "84": ((40, 142, 222), (40, 142, 222), (40, 142, 222), (218, 220, 48)),                # Carvana
+    "88": ((24, 40, 92), (24, 40, 92), (24, 40, 92), (254, 206, 24)),                      # Red Bull
+    "97": ((24, 40, 92), (24, 40, 92), (210, 30, 52), (254, 206, 24)),                     # Red Bull
 }
 SPARE = [((186, 190, 198), (40, 60, 120)), ((60, 120, 90), (240, 240, 244)), ((170, 90, 50), (240, 240, 244)), ((90, 60, 130), (250, 210, 60)), ((230, 230, 232), (90, 94, 104))]
 SWEEPER = (250, 250, 250), (244, 150, 30)
@@ -43,8 +77,19 @@ RED_ON_WHITE = ("77",)             # whose number's red with a white edge
 
 
 def paint(number):
+    """The two main colours: his car, and its roof."""
+    return coat(number)[:2]
+
+
+@functools.lru_cache(maxsize=None)
+def coat(number):
+    """All four: the back and sides, the roof, the nose and hood, the stripes."""
     got = PAINT.get(number)
-    return got if got is not None else SPARE[sum(map(ord, number)) % len(SPARE)]
+    return four(got if got is not None else SPARE[sum(map(ord, number)) % len(SPARE)])
+
+
+def four(colours):
+    return tuple(colours) if len(colours) == 4 else (colours[0], colours[1], colours[0], colours[1])
 
 
 @functools.lru_cache(maxsize=None)
@@ -60,6 +105,7 @@ def tracks():
 # Car numbers
 # ---------------------------------------------------------------------------
 _letters, _plates = {}, {}
+_plates_from = [0]                 # which badges.stamp they were made at
 
 
 def lettering(text, row, gap=0):
@@ -91,8 +137,62 @@ def number(text, tall):
     return lettering("".join(ch for ch in text if ch.isdigit()), "plate%d" % tall)
 
 
+def _light(c):
+    return 0.30 * c[0] + 0.59 * c[1] + 0.11 * c[2]
+
+
+def _apart(im, back):
+    """How well a picture shows up on a colour."""
+    dots = [(c, c[3]) for c in im.getdata() if c[3] > 90]
+    return sum(a * (0.7 * abs(_light(c) - _light(back)) + 0.1 * sum(abs(c[i] - back[i]) for i in range(3))) for c, a in dots) / max(1, sum(a for _, a in dots))
+
+
+BOARD = (14, 16, 22), (240, 241, 244)          # what a real number can go on, when his car's own colours would hide it
+STANDS_OUT = 78                                # how different it has to be from what's behind it
+
+
+def _fitted(im, w, h):
+    k = min(w / im.width, h / im.height)
+    return im.convert("RGBa").resize((max(1, round(im.width * k)), max(1, round(im.height * k))), Image.LANCZOS).convert("RGBA")
+
+
+def real_number(num, w, h, on=None):
+    """The car's real number in a box this big, on whichever of his colours, black and white shows it up - or None
+    while there isn't one (radio/badges.py)."""
+    real = badges.badge(num)
+    if real is None:
+        return None
+    if _plates_from[0] != badges.stamp:                       # another real number's come in: start again
+        _plates_from[0] = badges.stamp
+        _plates.clear()
+    key = ("real", num, w, h, on)
+    if key not in _plates:
+        im = _fitted(real, w - 2, h)
+        apart = functools.partial(_apart, im)
+        back = on
+        if back is None:
+            body, roof, nose, _ = coat(num)
+            back = max((nose, body, roof), key=apart)
+            if apart(back) < STANDS_OUT:
+                back = max(BOARD, key=apart)
+        out = Image.new("RGB", (w, h), back)
+        out.paste(im, ((w - im.width) // 2, (h - im.height) // 2), im)
+        _plates[key] = out, back
+    return _plates[key][0]
+
+
 def plate(num, w, h, tall, edge=None):
-    """A little number plate in the car's colours."""
+    """A little number plate in the car's colours: his real number, or one drawn in the board's lettering."""
+    real = real_number(num, w, h)
+    if real is not None:
+        if edge is None:
+            return real
+        key = (num, w, h, "real", edge)
+        if key not in _plates:
+            im = Image.new("RGB", (w, h), edge)
+            im.paste(real_number(num, w - 2, h - 2), (1, 1))
+            _plates[key] = im
+        return _plates[key]
     key = (num, w, h, tall, edge)
     if key not in _plates:
         body, roof = paint(num)
@@ -146,6 +246,26 @@ def _ink(num):
     return (18, 19, 24) if light(body) > 140 else (250, 250, 250)
 
 
+def on_the_door(num, wide, tall, lean):
+    """The car's real number for his door, no bigger than this, leaning the way the car does - or None. If the paint
+    would hide it, it gets an edge of whichever of white and black shows it up."""
+    real = badges.badge(num)
+    if real is None:
+        return None
+    im = _fitted(real, wide, tall)
+    drop = int(round(im.width * abs(lean) / 16.0))
+    out = Image.new("RGBA", (im.width + 2, im.height + drop + 2), (0, 0, 0, 0))
+    for x in range(im.width):                                                 # a column at a time
+        out.paste(im.crop((x, 0, x + 1, im.height)), (x + 1, 1 + int(round((x if lean > 0 else im.width - 1 - x) * abs(lean) / 16.0))))
+    body, _, nose, _ = coat(num)                                              # (it reaches onto the front of the car)
+    if min(_apart(im, body), _apart(im, nose)) < STANDS_OUT:
+        edge = Image.new("RGBA", out.size, max(((250, 250, 250), (14, 15, 20)), key=functools.partial(_apart, im)) + (0,))
+        edge.putalpha(out.getchannel("A").filter(ImageFilter.MaxFilter(3)).point(lambda v: int(v * 0.9)))
+        edge.alpha_composite(out)
+        out = edge
+    return out
+
+
 class Speedway:
     def __init__(self, name):
         self.here = os.path.join(ASSETS, name)
@@ -160,8 +280,9 @@ class Speedway:
         self.pit, self.pit_f, self.lap, self.show, self.ways = m["pit"], m["pit_f"], m["lap"], m["show"], m.get("ways") or {}
         self.horizon, self.at, self.flag = m["horizon"], m["at"], m["flag"]
         self.pit_time = self.time_at(self.pit_f[0]), self.time_at(self.pit_f[-1])       # where pit road leaves and joins, as shares of a lap's time
-        self.pictures = self._sheet("cars.png", m["pics"]["all"], 4)
+        self.pictures = self._sheet("cars.png", m["pics"]["all"], 6)
         self.finished = {}                                     # cars all painted, by picture and number (see _finished)
+        self.finished_from = 0                                 # which badges.stamp they were painted at
         self.painted = {n: self._sheet("car_%s.png" % n, m["pics"][n], 2) for n in PAINTED if n in m["pics"]}
 
     def _sheet(self, name, places, parts):
@@ -171,8 +292,8 @@ class Speedway:
         out = []
         for x, y, w, h, dx, dy, deep, *door in places:
             cut = [sheet.crop((x, y + j * deep, x + w, y + j * deep + h)) for j in range(parts)]
-            if parts == 4:
-                cut[1], cut[2] = cut[1].getchannel("A"), cut[2].getchannel("A")
+            if parts == 6:
+                cut[1:5] = [c.getchannel("A") for c in cut[1:5]]
             out.append((cut, dx, dy, (door[0], door[1], int(round(door[2] * 16))) if door else None))
         return out
 
@@ -245,18 +366,23 @@ class Speedway:
     def _finished(self, i, colours, number):
         """A car as it's drawn in picture i, all painted: (it, how far left and above its place on the track it starts). They're
         kept, so that after a lap or so everybody's been painted from every side and there's only putting them down left to do."""
+        if self.finished_from != badges.stamp:                # another car's real number has come in
+            self.finished_from = badges.stamp
+            self.finished.clear()
         key = i, number if number is not None else colours
         got = self.finished.get(key)
         if got is None:
             mine = self.painted.get(number)
             cut, dx, dy, door = (mine or self.pictures)[i]
             im = cut[0].copy()
+            real = on_the_door(number, 15, 8, door[2]) if door is not None and number is not None else None
             if mine:
                 for layer in cut[1:]:
                     im.alpha_composite(layer)
             else:
-                layers = [(colours[0], cut[1]), (colours[1], cut[2]), (None, cut[3])]
-                m = door_number(number, door[2]) if door is not None and number is not None else None
+                body, roof, nose, trim = coat(number) if number is not None else four(colours)
+                layers = [(body, cut[1]), (nose, cut[2]), (roof, cut[3]), (trim, cut[4]), (None, cut[5])]
+                m = door_number(number, door[2]) if door is not None and number is not None and real is None else None
                 if m is not None:
                     where = Image.new("L", im.size, 0)
                     where.paste(m, (int(round(door[0] - dx - m.width / 2)), int(round(door[1] - dy - m.height / 2))))
@@ -267,6 +393,11 @@ class Speedway:
                         layer = Image.new("RGBA", im.size, tuple(colour) + (0,))
                         layer.putalpha(mask)
                     im.alpha_composite(layer)
+            if real is not None:
+                x, y = door[0] - dx, door[1] - dy
+                if mine:                                      # (theirs have a little one painted on already)
+                    im.paste(paint(number)[0] + (255,), (int(round(x - 5)), int(round(y - 3)), int(round(x + 5)), int(round(y + 3))))
+                im.alpha_composite(real, (max(0, int(round(x - real.width / 2))), max(0, int(round(y - real.height / 2)))))
             if len(self.finished) >= KEPT:
                 self.finished.clear()
             got = self.finished[key] = im, dx, dy

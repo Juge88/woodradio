@@ -15,7 +15,7 @@ import random
 
 from PIL import Image, ImageDraw, ImageFilter
 
-from radio import speedway
+from radio import badges, speedway
 from radio.display import WIDTH
 
 HIS = ("12", "77")
@@ -91,11 +91,12 @@ def _shrunk(key, im, k):
 
 def _banner(who):
     """A little prop plane, going left to right, with a banner behind it."""
-    key = "banner", who
+    real = badges.badge(who)
+    key = "banner", who, real is not None
     if key not in _art:
         body, _ = speedway.paint(who)
         ink = (20, 21, 26) if sum(body) > 380 else (250, 250, 250)
-        words, num = speedway.lettering("GO", "mid", 1), speedway.number(who, 10)
+        words, num = speedway.lettering("GO", "mid", 1), speedway.number(who, 10) if real is None else speedway.real_number(who, 24, 11, body)
         w = words.width + num.width + 12
         k = 4
         im = Image.new("RGBA", ((w + 40) * k, 19 * k), (0, 0, 0, 0))
@@ -113,7 +114,9 @@ def _banner(who):
         im = im.reduce(k)
         im.paste(ink, (6, 5), words)
         at = (8 + words.width, 4)
-        if who in speedway.RED_ON_WHITE:
+        if real is not None:
+            im.paste(num, at)
+        elif who in speedway.RED_ON_WHITE:
             big = Image.new("L", (num.width + 2, num.height + 2), 0)
             big.paste(num, (1, 1))
             im.paste((255, 255, 255), (at[0] - 1, at[1] - 1), big.filter(ImageFilter.MaxFilter(3)))
@@ -1009,6 +1012,10 @@ def _pump(h, step, light):
 
 def _on_screen(x, y, w, h, leader, light, pic, ox, oy):
     """The leader's number, as big as the screen."""
+    real = speedway.real_number(leader, w, h)
+    if real is not None:
+        pic.paste(real, (x - ox, y - oy))
+        return
     key = "screen", w, h, leader
     if key not in _art:
         body, roof = speedway.paint(leader)

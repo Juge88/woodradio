@@ -41,14 +41,16 @@ import zlib
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
-from radio import passing, race, speedway
+from radio import badges, passing, race, speedway
 from radio.display import HEIGHT, SCALE, SH, SW, WIDTH
+from radio.gfx import FONT
 from radio.look import PLATE, PLATE_LOOK
 from themes import base
 from themes.base import _theme_forced
 from themes.gust import Gust
 
 NAME = "raceday"
+EDGE = (240, 246, 252)           # the light edge round the lettering, by day
 NO_WEATHER = True                # no rain or snow from home (see main.py)
 NO_GAUGE = True                  # the dial's put away for the race (see radio.face.render_frame)
 SMOOTH = True                    # no cloth texture over a bright sky (see radio.face.face_background)
@@ -321,9 +323,9 @@ def date_line():
 
 @functools.lru_cache(maxsize=16)
 def _lettering(text, tall, wide):
-    """The race lettering, this tall (or as tall as will go in this width), and how long the words come out."""
-    path = os.path.join(speedway.ASSETS, "race_font.ttf")
-    size = tall * SCALE * 1000.0 / 588.0                   # (its capitals are 588 of 1000 tall)
+    """The radio's own lettering, this tall (or as tall as will go in this width), and how long the words come out."""
+    path = FONT
+    size = tall * SCALE * 2048.0 / 1434.0                  # (its capitals are 1434 of 2048 tall)
     length = ImageFont.truetype(path, round(size)).getlength(text)
     if length > wide * SCALE:
         size *= wide * SCALE / length
@@ -332,18 +334,22 @@ def _lettering(text, tall, wide):
 
 
 def paint_date_line(draw, name, under):
-    """Where it is and how it's going, up over the clock in racing letters (see radio.face)."""
+    """Where it is and how it's going, up over the clock (see radio.face). The radio's own thin
+    letters, with a touch of weight so they carry over a busy sky."""
+    def words(text, font, y, colour, edge):
+        if edge:
+            draw.text((x, y), text, font=font, fill=EDGE, anchor="ms", stroke_width=edge + 1, stroke_fill=EDGE)
+        draw.text((x, y), text, font=font, fill=colour, anchor="ms", stroke_width=1, stroke_fill=colour)
+
     light = "night" if is_night() else "day"
     look, night = LOOK[light], light == "night"
-    font, long = _lettering(name, 14.5, 326)
+    font, long = _lettering(name, 18, 326)
     x = min(SW / 2, 396 * SCALE - long / 2)                # (the long ones move over for ON AIR)
-    edge = {} if night else {"stroke_width": 3, "stroke_fill": (240, 246, 252)}
-    draw.text((x, 38 * SCALE), name, font=font, fill=look["text"], anchor="ms", **edge)
+    words(name, font, 38 * SCALE, look["text"], 0 if night else 3)
     if under:
         colour, foot = (255, 206, 60) if night else (200, 30, 40), 52 * SCALE
-        edge = {} if night else {"stroke_width": 2, "stroke_fill": (240, 246, 252)}
-        font, long = _lettering(under, 8.6, 250)
-        draw.text((x, foot), under, font=font, fill=colour, anchor="ms", **edge)
+        font, long = _lettering(under, 10, 250)
+        words(under, font, foot, colour, 0 if night else 2)
         for side in (-1, 1):                               # three slashes either side
             for i in range(3):
                 a = x + side * (long / 2 + 18 + i * 11) - 4
@@ -744,7 +750,7 @@ class Order:
             at[n] = have + step
             moving = moving or abs(y - at[n]) > 0.01
         self.at = at
-        key = tuple(want)
+        key = tuple(want), badges.stamp
         if moving or key != self.key:
             im = Image.new("RGB", (COLUMN[2] - COLUMN[0], COLUMN[3] - COLUMN[1]), DARK)
             for place, n in reversed(want):
@@ -760,7 +766,7 @@ class Order:
     def top(self, frame, text, flag, now):
         """The lap, and what's left - or the time to the green, or who won - on the colour of the flag that's out."""
         dull = flag == race.YELLOW and int(now * 1.5) % 2
-        key = text, flag, dull
+        key = text, flag, dull, badges.stamp
         if key != self.head_key:
             back, ink = HEADS[flag]
             if dull:
@@ -775,7 +781,10 @@ class Order:
                             im.paste((22, 22, 26), (i * 4 - 1, j * 3, i * 4 + 3, j * 3 + 3))
             m = speedway.lettering(small, "small", 1)
             im.paste(ink, ((w - m.width + 1) // 2, h - 10), m)
-            if big:
+            won = speedway.real_number(big, 34, 15, back) if flag == race.CHECKERED else None
+            if won is not None:
+                im.paste(won, ((w - 34) // 2, 5))
+            elif big:
                 lap = big.isdigit() and flag not in (None, race.CHECKERED)
                 a = speedway.lettering("LAP", "small", 1) if lap else None
                 b = speedway.lettering(big, "plate10" if flag == race.CHECKERED else "big" if len(big) < 7 and set(big) <= set("0123456789:") else "mid")
@@ -1216,12 +1225,12 @@ class Decor:
                 pic.paste((255, 196, 40), (at[0], at[1], at[0] + 2, at[1] + 2))
             elif n in FAVOURITES and kind == "car" and self.named:
                 big = track.size(f)
-                im = speedway.plate(n, 17, 13, 8, (250, 250, 250))
+                im = speedway.plate(n, 25 if badges.badge(n) else 17, 14 if badges.badge(n) else 13, 8, (250, 250, 250))
                 far = y - track.horizon < 14                              # on the far side it hangs below him, or it'd be up in the clock
                 at = [int(round(x - im.width / 2)), int(round(y - TOP + (4 if far else -0.36 * big - im.height)))]
                 at[0] = max(1, min(WIDTH - im.width - 1, at[0]))
-                if tags and abs(at[0] - tags[0][1][0]) < 18 and abs(at[1] - tags[0][1][1]) < 14:        # side by side: one tag clear of the other
-                    at[0] = tags[0][1][0] + (18 if at[0] >= tags[0][1][0] and tags[0][1][0] < WIDTH - 36 or tags[0][1][0] < 19 else -18)
+                if tags and abs(at[0] - tags[0][1][0]) < im.width + 1 and abs(at[1] - tags[0][1][1]) < 14:        # side by side: one tag clear of the other
+                    at[0] = tags[0][1][0] + (im.width + 1 if at[0] >= tags[0][1][0] and tags[0][1][0] < WIDTH - 2 * (im.width + 1) or tags[0][1][0] < im.width + 2 else -im.width - 1)
                 tags.append((im, tuple(at)))
         if self.drivers.puffs:
             self.drivers.smoke(pic, dt)

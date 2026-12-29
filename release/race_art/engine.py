@@ -241,7 +241,7 @@ def folk(k, t, spots, r, big=2.0, cols=SHIRTS):
 # the cars: a stock car's real proportions, drawn big enough to see, for wherever it is on the lap
 # ======================================================================
 def car(k, t, f, off, long, part, turn=0., paint=None):
-    """one car. part: "shade" (its shadow), "body" or "roof" (these two in white, to be coloured in later), "glass" (the windows, the wheels and the dark sides) or
+    """one car. part: "shade" (its shadow), "body", "front", "roof" or "trim" (these four in white, to be coloured in later), "glass" (the windows, the wheels and the dark sides) or
     "painted" (the whole thing in its own colours: one of LIVERIES). turn: spun round this far (radians). Returns where its door is on the screen, and how it slopes, if we can see it"""
     x, y, h, (tx, ty), lean, (nx, ny) = t.at(f, off); c_, s_ = math.cos(turn), math.sin(turn); tx, ty, nx, ny = tx*c_+nx*s_, ty*c_+ny*s_, nx*c_-tx*s_, ny*c_-ty*s_; lean *= turn == 0.; cl, sl = math.cos(lean), math.sin(lean); L, w = long/2, long*.205; u = long/118.; z = t.scale(x, y)*u
     def q(a, b, c): c *= u*.90; return t.P(x+tx*a+nx*b*cl-nx*c*sl, y+ty*a+ny*b*cl-ny*c*sl, h+b*sl+c*cl)
@@ -255,8 +255,12 @@ def car(k, t, f, off, long, part, turn=0., paint=None):
     if part == "body":
         for p in (nose, flank, hood, deck, waist, *posts): k.poly(p, B, B, .15)
         return door
-    if part == "roof":
-        k.poly(top, B, B, .1); k.poly([q(L*.44, -w*.30, 21), q(L*.44, w*.30, 21), q(L*.98, w*.22, 15), q(L*.98, -w*.22, 15)], B); k.poly(S((-L*.96, 1.01, 6), (L*.92, .97, 5), (L*.92, .97, 8.5), (-L*.96, 1.01, 9.5)), B, a=.9); return door
+    if part == "front":                                                                                                              # the nose, the hood and the front wings
+        if end > 0: k.poly(nose, B, B, .15)
+        k.poly(S((L*.04, 1.005, 4.6), (L*.95, .965, 4), (L*.97, .905, 14), (L*.86, .965, 18), (A0, 1.005, 22), (L*.24, 1.005, 22.4)), B, B, .15); k.poly(hood, B, B, .15); return door
+    if part == "roof": k.poly(top, B, B, .1); return door
+    if part == "trim":
+        k.poly([q(L*.44, -w*.30, 21), q(L*.44, w*.30, 21), q(L*.98, w*.22, 15), q(L*.98, -w*.22, 15)], B); k.poly(S((-L*.96, 1.01, 6), (L*.92, .97, 5), (L*.92, .97, 8.5), (-L*.96, 1.01, 9.5)), B, a=.9); return door
     if part == "painted":
         body, bonnet, roof, tail, skirt, line, extra = (paint[n] for n in ("body", "hood", "roof", "tail", "skirt", "line", "extra")); F_ = lambda c: mix(c, K_, .14)
         k.poly(nose, F_(bonnet if end > 0 else tail)); k.poly(flank, F_(body)); k.poly(hood, bonnet); k.poly(deck, body); k.poly(waist, body); [k.poly(p, F_(body)) for p in posts]; k.poly(top, roof)
@@ -276,7 +280,7 @@ def car(k, t, f, off, long, part, turn=0., paint=None):
 
 # His two, in the colours they're known by (seen from up here it's the colours and the number that tell you who it is)
 NEON, BLUE, RED_, INK = (216, 246, 34), (28, 52, 190), (226, 24, 34), (18, 19, 24)
-LIVERIES = {"12": dict(body=NEON, hood=BLUE, roof=NEON, tail=BLUE, skirt=INK, line=None, edge=None, nose=None, number=(INK, None), extra=[((226, 60, 40), (.34, .92, 17.6, 20)), ((250, 250, 250), (-.66, -.42, 16.5, 21))]),
+LIVERIES = {"12": dict(body=NEON, hood=NEON, roof=NEON, tail=INK, skirt=INK, line=(RED_,), edge=RED_, nose=None, number=(INK, None), extra=[((250, 250, 250), (-.66, -.42, 16.5, 21))]),
             "77": dict(body=INK, hood=(248, 248, 248), roof=(248, 248, 248), tail=INK, skirt=(250, 250, 250), line=(RED_,), edge=RED_, nose=None, number=(RED_, (255, 255, 255)), extra=[((232, 26, 36), (-.64, -.46, 13, 20)), ((118, 190, 60), (-.72, -.64, 15, 21))])}
 # numbers small enough to go on a door
 SMALL = {"0": "01101001100110010110", "1": "01001100010001001110", "2": "11100001011010001111", "3": "11100001011000011110", "4": "10011001111100010001", "5": "11111000111000011110", "6": "01111000111010010110", "7": "11110001001001000100", "8": "01101001011010010110", "9": "01101001011100011110"}
@@ -303,11 +307,11 @@ class Road:
 
 def car_pictures(t, spots, box=(56, 40), up=4, spin=None, livery=None):
     """the car at each of these spots - (how far round, how long to draw it) - or, with spin=(where, how long, how many), turned right round at that one: [(pictures, where the door is)], box px each, its place on the
-    track at (box/2, .66 of the way down). The pictures are (shade, body, roof, glass) - or, for one of LIVERIES, (shade, the whole car)"""
+    track at (box/2, .66 of the way down). The pictures are (shade, body, front, roof, trim, glass) - or, for one of LIVERIES, (shade, the whole car)"""
     bw, bh = box; out = []; paint = LIVERIES.get(livery)
     for i in range(spin[2] if spin else len(spots)):
         f, long = spin[:2] if spin else spots[i]; cx, cy = t.P(*t.at(f, 0)[:3]); four = []
-        for part in ("shade", "painted") if paint else ("shade", "body", "roof", "glass"):
+        for part in ("shade", "painted") if paint else ("shade", "body", "front", "roof", "trim", "glass"):
             sf = C.ImageSurface(C.FORMAT_ARGB32, bw*up, bh*up); k = K.__new__(K); k.sf = sf; k.c = C.Context(sf); k.c.scale(up, up); k.c.translate(bw/2-cx, bh*.66-cy); k.c.set_line_join(C.LINE_JOIN_ROUND); door = car(k, t, f, 0, long, part, 2*math.pi*i/spin[2] if spin else 0., paint)
             a = np.frombuffer(sf.get_data(), np.uint8).reshape(bh*up, bw*up, 4).astype(np.float32); a = a.reshape(bh, up, bw, up, 4).mean((1, 3)); al = a[..., 3:]; rgb = np.where(al > 0, a[..., 2::-1]*255/np.maximum(al, 1e-3), 0).clip(0, 255); four.append(Image.fromarray(np.dstack([rgb, al]).round().astype(np.uint8), "RGBA").copy())
         x, y, dx, dy = door; wide, slope = abs(dx), dy/dx if abs(dx) > 1 else 9; seen = wide > (6.8 if paint else 8.2) and abs(slope) < .62
