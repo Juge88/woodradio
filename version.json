@@ -1,7 +1,7 @@
 {
-  "version": 90,
-  "url": "https://raw.githubusercontent.com/Juge88/woodradio/updates/woodradio-update-v90.tar.gz",
-  "md5": "1b1529607c78c02d557e876840e0c6fb",
-  "size": 51259558,
-  "notes": "Race day at all 27 tracks on the 2027 Cup schedule, and Christmas and Valentine's now come down two days after the holiday. Use this one instead of v88 or v89, which had a start-up problem."
+  "version": 91,
+  "url": "https://raw.githubusercontent.com/Juge88/woodradio/updates/woodradio-update-v91.tar.gz",
+  "md5": "a88333929294a86c43e5422104acd840",
+  "size": 51652675,
+  "notes": "Race day: the lettering now matches the rest of the radio, the cars carry their real numbers (your radio fetches them from NASCAR itself), and every car is in its main sponsor's colors."
 }
