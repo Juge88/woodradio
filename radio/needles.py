@@ -300,6 +300,25 @@ def picture(name, night, per_pixel=2, shade=True):
         return painted(name, night, per_pixel, shade)
 
 
+@functools.lru_cache(maxsize=6)
+def across(name, night):
+    """The needle lying on its side for the volume dial, pointing right, with its shadow or light: (it, how far in from
+    its left its point is, how far down its middle is). None if that theme hasn't one."""
+    got = picture(name, night, 3, False) if name in NEEDLES else None
+    if got is None:
+        return None
+    im = got[0].transpose(Image.Transpose.ROTATE_270).resize((TALL, WIDE), Image.LANCZOS)          # (what was up points right)
+    a = im.getchannel("A")
+    if night:
+        under = Image.new("RGBA", im.size, HALO.get(name, (255, 214, 160)) + (0,))
+        under.putalpha(a.filter(ImageFilter.GaussianBlur(3.6)).point([int(v * 0.5) for v in range(256)]))
+    else:
+        under = Image.new("RGBA", im.size, (30, 24, 24, 0))
+        under.putalpha(ImageChops.offset(a, 1, 1).filter(ImageFilter.GaussianBlur(1.0)).point([int(v * 0.42) for v in range(256)]))
+    under.alpha_composite(im)
+    return under, int(TALL - (UP + TIP)), LEFT
+
+
 def painted(name, night, per_pixel, shade):
     draw = NEEDLES[name]
     p = Paint(night)

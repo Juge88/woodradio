@@ -2,18 +2,18 @@
 radio/dial.py): the volume dial, the five-day forecast and the little notes.
 
 By day they're printed on the card, or stand in front of it; after dark they're
-lit from behind like everything else on the dial. Only the plain face uses
-these - the holiday faces and the song screen keep their own.
+lit from behind like everything else on the dial. The holiday faces and the
+song screen have the same volume dial (volume_over), and their own of the rest.
 """
 
 import math
 
 import numpy as np
-from PIL import Image, ImageChops, ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
-from radio import dial
+from radio import dial, needles
 from radio.dial import FINE, LIT, PLATE_WIDTHS
-from radio.display import HEIGHT, SAFE_RIGHT, WIDTH
+from radio.display import even_red, HEIGHT, SAFE_RIGHT, WIDTH
 from radio.gfx import ease_out_back
 
 # ----------------------------------------------------------------------
@@ -93,17 +93,75 @@ def _vol_mask(value):
     return im.reduce(FINE)
 
 
-def volume(frame, value, brightness, night_mode, now):
-    """The volume dial, while the knob's being turned: the scale comes up and
-    its needle slides in from the edge, and both go again. brightness is the
-    main loop's countdown since the last turn (1 down to 0)."""
+def _vol_level(brightness, now):
+    """How far up the dial is, 0 to 1. brightness is the main loop's countdown since the last turn (1 down to 0)."""
     dt = min(0.25, max(0.0, now - _vol["at"]))
     _vol["at"] = now
     if brightness > VOL_LEAVES_AT:
         _vol["level"] = min(1.0, _vol["level"] + dt / VOL_IN) if _vol["level"] > 0 else 0.35
     else:
         _vol["level"] = max(0.0, _vol["level"] - dt / VOL_OUT) if brightness > 0 else 0.0
-    level = _vol["level"]
+    return _vol["level"]
+
+
+def _tucked(level):
+    """How far the needle's still drawn back off the edge."""
+    return int(round((1 - level * level * (3 - 2 * level)) * VOL_NEEDLE_TUCK))
+
+
+PLATE_FAR, PLATE_SOLID = 3.2, 0.66            # the soft plate behind the scale where there's a picture: how soft, how solid
+OVER_PALE = ((34, 28, 24), (250, 246, 236))   # over artwork: (lettering, plate) where it's pale...
+OVER_DARK = ((250, 240, 220), (12, 11, 12))   # ...and where it's dark
+_own_needle = {}
+
+
+def volume_over(frame, value, brightness, night_mode, now, holiday, palette):
+    """The same dial over a holiday's face, in its colours (palette), or over a song's artwork (palette None).
+    holiday: whose needle it gets (radio/needles.py), or None for the plain red one."""
+    was = _vol["level"]
+    level = _vol_level(brightness, now)
+    if level <= 0.01:
+        return frame
+    frame = frame.convert("RGB") if frame.mode != "RGB" else frame.copy()
+    x0, y0, x1, y1 = VOL_BOX
+    look = holiday, palette is None, night_mode
+    if was <= 0.01 or _vol.get("look") != look:          # (made up once each time it comes up, or it could flicker between the two)
+        r, g, b = np.asarray(frame.crop((0, 90, 100, 230)).resize((8, 8), Image.BOX), np.float32).mean((0, 1))
+        _vol.update(look=look, dark=0.30 * r + 0.59 * g + 0.11 * b < 112, red=r > g + 60)
+    dark = _vol["dark"]                                  # (the Flyers' arena is dark in the daytime too)
+    if palette is None:
+        ink, plate = OVER_DARK if dark else OVER_PALE
+    else:
+        ink = palette["cream"] if dark else palette["ink"]
+        plate = (palette["halo_night"] or OVER_DARK[1]) if dark else (palette["halo_day"] or OVER_PALE[1])
+    mask = _vol_mask(value)
+    wide = mask.filter(ImageFilter.MaxFilter(5))
+    needle = needles.across(holiday, dark)
+    if needle is None:
+        key = "night" if dark and not _vol["red"] else "day"        # (lit up red, it'd be lost on a red cover)
+        if key not in _own_needle:
+            im = dial.open_part(f"volneedle_{key}.png", "RGBA")
+            _own_needle[key] = im, VOL_X + 2 - VOL_NEEDLE_AT[0], VOL_Y - VOL_NEEDLE_AT[1]
+        needle = _own_needle[key]
+    im, tip, middle = needle
+    at = VOL_X + 2 - tip - _tucked(level), VOL_Y - middle
+    if palette is None:                                  # (a red needle on a red cover)
+        m = Image.new("L", mask.size, 0)
+        m.paste(im.getchannel("A").point([255 if v > 150 else 0 for v in range(256)]), (at[0] - x0, at[1] - y0))
+        wide = ImageChops.lighter(wide, m)
+    soft = wide.resize((wide.width // 2, wide.height // 2), Image.BOX).filter(ImageFilter.GaussianBlur(PLATE_FAR / 2)).resize(wide.size, Image.BILINEAR)
+    frame.paste(even_red(frame.crop((x0, y0, x1, y1))), (x0, y0))
+    plate = (min(plate[0], 195),) + tuple(plate[1:])
+    frame.paste(plate, (x0, y0, x1, y1), soft.point([min(255, int(v * 1.9)) * PLATE_SOLID * level for v in range(256)]))
+    frame.paste(tuple(ink), (x0, y0, x1, y1), mask.point([int(v * level) for v in range(256)]))
+    frame.paste(im, at, im)
+    return frame
+
+
+def volume(frame, value, brightness, night_mode, now):
+    """The volume dial, while the knob's being turned: the scale comes up and
+    its needle slides in from the edge, and both go again."""
+    level = _vol_level(brightness, now)
     if level <= 0.01:
         return frame
     frame = frame.copy()
@@ -115,8 +173,7 @@ def volume(frame, value, brightness, night_mode, now):
     else:
         _printed(frame, VOL_BOX[:2], mask)
     needle = dial.part("night" if night_mode else "day", "volume needle")
-    eased = level * level * (3 - 2 * level)
-    frame.paste(needle, (VOL_NEEDLE_AT[0] - int(round((1 - eased) * VOL_NEEDLE_TUCK)), VOL_NEEDLE_AT[1]), needle)
+    frame.paste(needle, (VOL_NEEDLE_AT[0] - _tucked(level), VOL_NEEDLE_AT[1]), needle)
     return frame
 
 

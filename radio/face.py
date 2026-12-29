@@ -18,7 +18,7 @@ from radio.gfx import (_rf_mark, blend_color, build_diffuse_illumination_field, 
 from radio.look import CRISP
 import radio.gfx as gfx
 import themes
-from radio import dial, needles, snowpack
+from radio import dial, dialpops, snowpack, needles, state
 
 # ======================================================================
 # Logo
@@ -649,131 +649,17 @@ def draw_compass_gauge_layer(cx, top_y, radius, needle_display_value, ppd_at_top
 
 
 VOLUME_GAUGE_ACTIVE_SECONDS = 2.6   # how long the fade-out takes after the last turn
-VOLUME_GAUGE_POINTER_X = 46         # fixed pointer's x - shared with the knob-detent tap-pulse
 
 
 def draw_volume_gauge(frame, value_percent, brightness, night_mode):
-    """Vertical companion to the temperature compass gauge, built the exact
-    same way: a fixed arrow marker that never rotates, with the tick/number
-    scale sliding along a shallow arc past it as the value changes. Fully
-    invisible at rest, fading in only while the volume is actively being
-    turned. `value_percent` should already be the spring-smoothed needle
-    value (see NeedlePhysics) so the scale settles instead of snapping.
-
-    draw_compass_gauge_layer() does this same slide-past-a-fixed-pointer
-    trick for temperature, arced horizontally under the clock. This is that
-    same math with x/y swapped so the arc opens sideways instead of
-    downward, since this one lives vertically on the left edge - kept as
-    its own small supersampled patch (rather than folded into the main
-    SW,SH render) so it can be composited independently of whichever base
-    frame (clock face or album art) is currently showing."""
-    if brightness <= 0.01:
-        return frame
-
-    PATCH_SCALE = 3
-    radius = 160          # smaller than the temp gauge's radius since our
-                           # visible range (0-100) is much narrower than temp's
-    max_angle = 0.5        # radians either side of the fixed pointer
-    angle_per_unit = max_angle / 50.0
-    left_x = VOLUME_GAUGE_POINTER_X
-    cy = HEIGHT // 2
-
-    themed = needles.picture(getattr(themes.pointer_theme(), "NAME", None), False, PATCH_SCALE, shade=False)
-    over = left_x - 26 if themed is not None else 0          # (a holiday's needle comes in from the edge of the screen)
-    patch_w, patch_h = 100 + over, 180
-    patch_origin_x, patch_origin_y = left_x - 26 - over, cy - patch_h // 2
-
-    layer = Image.new("RGBA", (patch_w * PATCH_SCALE, patch_h * PATCH_SCALE), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(layer)
-
-    def to_local(x, y):
-        return ((x - patch_origin_x) * PATCH_SCALE, (y - patch_origin_y) * PATCH_SCALE)
-
-    pal = face_palette()
-    dim = pal["cream_dim"] if night_mode else pal["ink_dim"]
-    # Warm off-white rather than stark white, and a thinner stroke - the
-    # outline only has to lift the ticks and numbers off an unpredictable
-    # album cover, not announce itself. Pulled toward the same cream the
-    # clock face uses so it reads as part of the dial.
-    OUTLINE = (252, 244, 226)
-    OUTLINE_WIDTH = 1 * PATCH_SCALE
-
-    label_font = ImageFont.truetype(FONT, 19 * PATCH_SCALE)
-
-    for v in range(0, 101, 5):
-        diff = v - value_percent
-        angle = diff * angle_per_unit
-        if abs(angle) > max_angle:
-            continue
-        # Arc now bulges AWAY from the screen (off to the left, into the
-        # bezel/margin) instead of into it - the fixed pointer stays put at
-        # left_x, but the scale curves off-canvas instead of on top of the
-        # visible area. dx/dy (the outward tick/label direction) flips to
-        # match, so labels land toward the visible right side.
-        x = left_x - radius * (1 - math.cos(angle))
-        y = cy - radius * math.sin(angle)
-        dx, dy = math.cos(angle), -math.sin(angle)
-        is_major = (v % 25 == 0)
-        tick_len = 10 if is_major else 6
-        x2, y2 = x + dx * tick_len, y + dy * tick_len
-        lx1, ly1 = to_local(x, y)
-        lx2, ly2 = to_local(x2, y2)
-        tick_width = (2 if is_major else 1) * PATCH_SCALE
-        # Sharp white stroke first (wider line, same endpoints), then the
-        # real color on top at normal width - a crisp vector outline
-        # rather than a blurred halo, so it reads clearly against any
-        # background, light or dark, without going soft.
-        draw.line([(lx1, ly1), (lx2, ly2)], fill=OUTLINE + (255,), width=tick_width + OUTLINE_WIDTH)
-        draw.line([(lx1, ly1), (lx2, ly2)], fill=dim + (255,), width=tick_width)
-        if is_major:
-            label = str(v)
-            lb = draw.textbbox((0, 0), label, font=label_font)
-            # textbbox was measured on the already-supersampled font, so its
-            # width/height are in supersampled pixels - convert back down to
-            # the same "real" units as x/y/tick_len before using them here.
-            # (This unit mismatch was the actual bug pushing labels off
-            # the visible patch entirely - not just the arc direction.)
-            lw = (lb[2] - lb[0]) / PATCH_SCALE
-            lh = (lb[3] - lb[1]) / PATCH_SCALE
-            lxp = x + dx * (tick_len + 14) - lw / 2
-            lyp = y + dy * (tick_len + 14) - lh / 2
-            tlx, tly = to_local(lxp, lyp)
-            # PIL's native stroke_width/stroke_fill gives a genuinely crisp
-            # per-glyph outline, not an approximation - the right tool for
-            # sharp text specifically (unlike the tick lines above, which
-            # need the manual double-draw trick since draw.line has no
-            # built-in stroke option).
-            draw.text((tlx, tly), label, font=label_font, fill=dim + (255,),
-                      stroke_width=max(1, int(PATCH_SCALE * 0.9)),
-                      stroke_fill=OUTLINE + (255,))
-
-    # Fixed pointer - always at (left_x, cy), never rotates. Same marker as
-    # the temperature gauge's (see draw_pointer_marker), just turned 90
-    # degrees to point right into the scale instead of down onto it. No
-    # outline on the pointer itself - the accent red reads fine unaided
-    # (and the themed skins bring their own colors), the outline only earns
-    # its place on the ticks and numbers.
-    if themed is not None:
-        im, (ax, ay) = themed
-        im = im.transpose(Image.Transpose.ROTATE_270)         # (what was up points right)
-        tx, ty = to_local(left_x - 2, cy)
-        tip = im.width - (ay + int(needles.TIP * PATCH_SCALE))
-        x, y = int(round(tx - tip)), int(round(ty - ax))
-        im = im.crop((max(0, -x), 0, im.width, im.height))
-        layer.alpha_composite(im, (max(0, x), y))
-    else:
-        draw_pointer_marker(draw, to_local(left_x - 4, cy), 0.0, PATCH_SCALE, plain="arrow")
-
-    layer = layer.resize((patch_w, patch_h), Image.LANCZOS)
-
-    if brightness < 1.0:
-        r, g, b, a = layer.split()
-        a = a.point(lambda v: int(v * brightness))
-        layer = Image.merge("RGBA", (r, g, b, a))
-
-    frame = frame.convert("RGBA")
-    frame.alpha_composite(layer, (patch_origin_x, patch_origin_y))
-    return frame.convert("RGB")
+    """The volume dial over a holiday's face or a song's artwork - the plain face's (radio/dialpops.py), on a soft
+    plate of its own so it can be read over anything. value_percent is already smoothed (NeedlePhysics), so the scale
+    settles instead of snapping."""
+    theme, palette = themes.pointer_theme(), face_palette() if state.on_face else None
+    if palette and getattr(themes.look_theme(), "NO_GAUGE", False):
+        palette.update(halo_day=None, halo_night=None)      # (race day puts a card of its own behind it)
+    return dialpops.volume_over(frame, value_percent, brightness, bool(night_mode), time.time(),
+                                getattr(theme, "NAME", None), palette)
 
 
 def composite_gauge_with_fade(img, gauge_layer, alpha_mult, y_offset=0):
