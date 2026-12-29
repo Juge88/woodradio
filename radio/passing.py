@@ -15,10 +15,9 @@ import random
 
 from PIL import Image, ImageDraw, ImageFilter
 
-from radio import badges, speedway
+from radio import speedway
 from radio.display import WIDTH
 
-HIS = ("12", "77")
 EVERY = (100, 220)               # seconds between one and the next
 SECONDS = {"banner": 41.0, "blimp": 178.0, "train": 62.0, "glider": 75.0, "balloons": 150.0, "airliner": 46.0, "duster": 17.0, "chase": 21.0, "traffic": 34.0, "trotters": 84.0,
            "geese": 24.0, "pelicans": 30.0, "eagle": 70.0, "sailboat": 150.0, "barge": 150.0, "helicopter": 40.0, "fighters": 5.0, "speedboat": 44.0, "beachball": 26.0, "chopper": 58.0, "jumper": 52.0, "bear": 46.0, "moose": 52.0, "deer": 34.0, "gator": 66.0,
@@ -91,8 +90,8 @@ def _shrunk(key, im, k):
 
 def _banner(who):
     """A little prop plane, going left to right, with a banner behind it."""
-    real = badges.badge(who)
-    key = "banner", who, real is not None
+    real = speedway.real(who)
+    key = "banner", who, speedway.stamp()
     if key not in _art:
         body, _ = speedway.paint(who)
         ink = (20, 21, 26) if sum(body) > 380 else (250, 250, 250)
@@ -116,7 +115,7 @@ def _banner(who):
         at = (8 + words.width, 4)
         if real is not None:
             im.paste(num, at)
-        elif who in speedway.RED_ON_WHITE:
+        elif speedway.red(who):
             big = Image.new("L", (num.width + 2, num.height + 2), 0)
             big.paste(num, (1, 1))
             im.paste((255, 255, 255), (at[0] - 1, at[1] - 1), big.filter(ImageFilter.MaxFilter(3)))
@@ -317,9 +316,14 @@ def _cessna(prop):
                    ("line", (206, 40, 50), 0.5, (3.4, 5.6), (18.4, 5.0)), ("line", (110, 116, 130), 0.4, (2.3, 2.6 if prop else 4.2), (2.3, 7.4 if prop else 5.8)), ("line", (110, 116, 130), 0.5, (6.0, 6.6), (5.6, 8.6)), ("line", (110, 116, 130), 0.5, (9.4, 6.6), (10.0, 8.6)), ("oval", (30, 30, 34), 4.9, 7.8, 6.5, 9.4), ("oval", (30, 30, 34), 9.2, 7.8, 10.8, 9.4))
 
 
-HELD = ("check", "12", "us", "77", "green", "check", "yellow", "12", "us")
+HELD = ("check", 0, "us", 1, "green", "check", "yellow", 0, "us")                   # (0 and 1 are for Blaney and Hocevar, whatever cars they're in)
 def _held(kind, step, light):
     """A flag on a stick, being waved over somebody's head: its foot is at (9, 21)."""
+    who = None
+    if kind in (0, 1):
+        his = speedway.his()
+        who = his[kind] if kind < len(his) else None
+        kind = "check" if who is None else (who, speedway.paint(who)[0])
     def make(d, k):
         ph = 2 * math.pi * step / 10.0
         a = 0.40 * math.sin(ph)
@@ -331,7 +335,7 @@ def _held(kind, step, light):
         w = lambda u, v: (T[0] - up[0] * v * 9 + go * u * 11 * fold, T[1] - up[1] * v * 9 + 1.3 * math.sin(u * 4.4 - ph * 2) * u + 1.2 * u)
         P = lambda *q: [(x * k, y * k) for x, y in q]
         d.line(P(foot, T), fill=(206, 176, 126, 255), width=max(1, int(0.9 * k)))
-        body = {"check": (248, 248, 250), "12": speedway.paint("12")[0], "77": speedway.paint("77")[0], "us": (248, 248, 248), "green": (30, 160, 76), "yellow": (252, 208, 30)}[kind]
+        body = kind[1] if who else {"check": (248, 248, 250), "us": (248, 248, 248), "green": (30, 160, 76), "yellow": (252, 208, 30)}[kind]
         edge = P(*[w(i / 6.0, 0) for i in range(7)], *[w(1 - i / 6.0, 1) for i in range(7)])
         d.polygon(edge, fill=body + (255,))
         if kind == "check":
@@ -343,20 +347,20 @@ def _held(kind, step, light):
             for j in (0, 2, 4):
                 d.polygon(P(*[w(i / 6.0, j / 5.0) for i in range(7)], *[w(1 - i / 6.0, (j + 1) / 5.0) for i in range(7)]), fill=(206, 36, 48, 255))
             d.polygon(P(w(0, 0), w(0.45, 0), w(0.45, 0.58), w(0, 0.58)), fill=(36, 58, 132, 255))
-        d.line(edge + edge[:1], fill=tuple(int(v * 0.5) for v in body) + (255,) if kind not in ("77",) else (96, 98, 110, 255), width=max(1, k // 3))
+        d.line(edge + edge[:1], fill=tuple(int(v * 0.5) for v in body) + (255,) if sum(body) > 120 else (96, 98, 110, 255), width=max(1, k // 3))
         d._mid = w(0.5, 0.5)
     key = "held", kind, step, light
     if key not in _art:
         im = _drawn(("held big", kind, step), 26, 24, make).copy()
-        if kind in ("12", "77"):
+        if who:
             ph = 2 * math.pi * step / 10.0
             a = 0.40 * math.sin(ph)
             go, fold = 1 if math.cos(ph) <= 0 else -1, 0.62 + 0.38 * abs(math.cos(ph))
-            m = speedway.door_number(kind, 0)
+            m = speedway.door_number(who, 0)
             if fold > 0.80:
                 x = 9 + 17 * math.sin(a) - math.sin(a) * 4.5 + go * 5.5 * fold
                 y = 21 - 17 * math.cos(a) + math.cos(a) * 4.5 + 0.7
-                im.paste((24, 40, 150) if kind == "12" else (240, 40, 50), (int(round(x - m.width / 2)), int(round(y - m.height / 2))), m)
+                im.paste((240, 40, 50) if speedway.red(who) else (24, 40, 150) if sum(kind[1]) > 380 else (250, 250, 250), (int(round(x - m.width / 2)), int(round(y - m.height / 2))), m)
         if light == "night":
             r, g, b, alpha = im.split()
             im = Image.merge("RGBA", (r.point(lambda v: int(v * 0.66)), g.point(lambda v: int(v * 0.67)), b.point(lambda v: int(v * 0.76)), alpha))
@@ -460,7 +464,10 @@ class Passing:
 
     @staticmethod
     def _banner(track, light, age, who):
-        im = _banner(HIS[who % 2])
+        his = speedway.his()
+        if not his:
+            return []
+        im = _banner(his[who % len(his)])
         return [picture(im, -im.width + age * (WIDTH + im.width + 8) / SECONDS["banner"], 56 + 1.0 * math.sin(age * 0.9))]                      # (between the name and the clock)
 
     @staticmethod
@@ -1016,7 +1023,7 @@ def _on_screen(x, y, w, h, leader, light, pic, ox, oy):
     if real is not None:
         pic.paste(real, (x - ox, y - oy))
         return
-    key = "screen", w, h, leader
+    key = "screen", w, h, leader, speedway.stamp()
     if key not in _art:
         body, roof = speedway.paint(leader)
         im = Image.new("RGB", (w * 4, h * 4), body)
@@ -1026,7 +1033,7 @@ def _on_screen(x, y, w, h, leader, light, pic, ox, oy):
         tall = 13 if h >= 16 else 10 if h >= 12 else 8
         m = speedway.number(leader, tall)
         at = (w - m.width) // 2, (h - m.height) // 2
-        if leader in speedway.RED_ON_WHITE:
+        if speedway.red(leader):
             big = Image.new("L", (m.width + 2, m.height + 2), 0)
             big.paste(m, (1, 1))
             im.paste((255, 255, 255), (at[0] - 1, at[1] - 1), big.filter(ImageFilter.MaxFilter(3)))

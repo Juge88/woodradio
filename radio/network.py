@@ -14,6 +14,7 @@ from radio.state import _net_wake
 from radio.weather import _net_update_weather, FORECAST_POLL_SECONDS, get_forecast
 import radio.nascar as nascar
 import radio.badges as badges
+import radio.entries as entries
 import radio.race as race
 import radio.nowplaying as nowplaying
 import radio.nhl as nhl
@@ -183,6 +184,7 @@ def _network_worker_loop(wifi_ok_at_start, weather_ok_at_start):
     next_nascar = start + 40       # Daytona race dates: same idea, nascar.tick()
     next_race = start + 30         # race days, and the race itself: race.tick()
     next_badges = start + 60       # the cars' real numbers: badges.tick()
+    next_entries = start + 50      # who's in which car: entries.tick()
     last_spotify_attempt = 0.0
     spotify_backoff_until = 0.0
     sleep_gen_seen = None
@@ -242,9 +244,16 @@ def _network_worker_loop(wifi_ok_at_start, weather_ok_at_start):
                     print(f"Race day update error (continuing): {e}")
                     next_race = time.time() + 120
 
+            if now >= next_entries:
+                try:
+                    next_entries = time.time() + entries.tick(race.schedule())
+                except Exception as e:
+                    print(f"Car entries update error (continuing): {e}")
+                    next_entries = time.time() + 900
+
             if now >= next_badges:
                 try:
-                    next_badges = time.time() + badges.tick()
+                    next_badges = time.time() + badges.tick(since=race.new_pictures(), first=entries.his_numbers())
                 except Exception as e:
                     print(f"Car number update error (continuing): {e}")
                     next_badges = time.time() + 900

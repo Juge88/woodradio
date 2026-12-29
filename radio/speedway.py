@@ -13,7 +13,7 @@ import os
 
 from PIL import Image, ImageFilter
 
-from radio import badges
+from radio import badges, entries
 
 ASSETS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "themes", "race_assets")
 TOP = 170                          # the first row anything on the track reaches
@@ -73,7 +73,111 @@ SWEEPER = (250, 250, 250), (244, 150, 30)
 PAINT["pace car"] = (248, 248, 250), (32, 80, 190)
 KEPT = 7000                        # how many finished cars to keep (the whole field, from every side)
 PAINTED = ("12", "77")             # these two have pictures of their own: Blaney's yellow one and Hocevar's black one with the red 77
-RED_ON_WHITE = ("77",)             # whose number's red with a white edge
+INKS = {"77": (226, 24, 34)}       # whose number's in a colour of ours, not the team's own: red, to go with the car Hocevar's in
+
+# Who each of those was painted for: the driver (and anybody who's stood in for him), with the number NASCAR knows him by, and
+# the team. With anybody else in it, or the same driver for another team, the paint's no good (see theirs()). New paint in PAINT
+# means looking at the line here as well.
+PAINTED_FOR = {
+    "1": ("Trackhouse Racing", ("Ross Chastain", 4001)), "2": ("Team Penske", ("Austin Cindric", 4180)), "3": ("Richard Childress Racing", ("Austin Dillon", 3873)),
+    "4": ("Front Row Motorsports", ("Noah Gragson", 4224)), "5": ("Hendrick Motorsports", ("Kyle Larson", 4030)), "6": ("RFK Racing", ("Brad Keselowski", 1816)),
+    "7": ("Spire Motorsports", ("Daniel Suarez", 4113)), "8": ("Richard Childress Racing", ("Kyle Busch", 454)), "9": ("Hendrick Motorsports", ("Chase Elliott", 4062)),
+    "10": ("Kaulig Racing", ("Ty Dillon", 4013)), "11": ("Joe Gibbs Racing", ("Denny Hamlin", 1361)), "12": ("Team Penske", ("Ryan Blaney", 4023)),
+    "16": ("Kaulig Racing", ("AJ Allmendinger", 3774)), "17": ("RFK Racing", ("Chris Buescher", 3989)), "19": ("Joe Gibbs Racing", ("Chase Briscoe", 4228)),
+    "20": ("Joe Gibbs Racing", ("Christopher Bell", 4153)), "21": ("Wood Brothers Racing", ("Josh Berry", 4123)), "22": ("Team Penske", ("Joey Logano", 3859)),
+    "23": ("23XI Racing", ("Bubba Wallace", 4025)), "24": ("Hendrick Motorsports", ("William Byron", 4184)), "33": ("Richard Childress Racing", ("Austin Hill", None), ("Jesse Love", None)),
+    "34": ("Front Row Motorsports", ("Todd Gilliland", 4231)), "35": ("23XI Racing", ("Riley Herbst", 4269)), "38": ("Front Row Motorsports", ("Zane Smith", 4272)),
+    "41": ("Haas Factory Team", ("Cole Custer", 4104)), "42": ("Legacy Motor Club", ("John Hunter Nemechek", 4092)), "43": ("Legacy Motor Club", ("Erik Jones", 4059)),
+    "44": ("NY Racing Team", ("JJ Yeley", 3669), ("Joey Gase", None)), "45": ("23XI Racing", ("Tyler Reddick", 4065)), "47": ("HYAK Motorsports", ("Ricky Stenhouse Jr", 3888)),
+    "48": ("Hendrick Motorsports", ("Alex Bowman", 4045), ("Anthony Alfredo", 4301), ("Justin Allgaier", 34)), "51": ("Rick Ware Racing", ("Cody Ware", 4125)), "54": ("Joe Gibbs Racing", ("Ty Gibbs", 4368)),
+    "60": ("RFK Racing", ("Ryan Preece", 4070)), "67": ("23XI Racing", ("Corey Heim", 4387)), "71": ("Spire Motorsports", ("Michael McDowell", 3832)), "77": ("Spire Motorsports", ("Carson Hocevar", 4326)),
+    "78": ("Live Fast Motorsports", ("BJ McLeod", 3973), ("Katherine Legge", None), ("Daniel Dye", None)), "84": ("Legacy Motor Club", ("Jimmie Johnson", 1717)),
+    "88": ("Trackhouse Racing", ("Connor Zilisch", 4481)), "97": ("Trackhouse Racing", ("Shane Van Gisbergen", 4469)),
+}
+
+_there = {}                        # who's in which car in the race that's on show: number -> (his name, NASCAR's number for him)
+_now_on = False                    # whether that's a race being run now, and not a preview of an old one
+_seen = [None, 0.0]                # what that was read from, and when
+_changes = 0                       # how many times it's changed
+_made_from = [None]                # what everything painted so far was painted from: see stamp()
+
+
+def on_show(cars, live, now):
+    """Told every frame whose race it is that's being drawn. cars: number -> race.Car, or None if NASCAR hasn't said. An old
+    race goes by who was in the car that day; one that's on now, by who's in it now."""
+    global _there, _now_on, _changes
+    if cars is _seen[0] and live == _now_on and 0 <= now - _seen[1] < 1.0:
+        return
+    _seen[:] = cars, now
+    there = {n: (c.name, c.driver) for n, c in (cars or {}).items() if c.name or c.driver}
+    if there != _there or live != _now_on:
+        _there, _now_on, _changes = there, live, _changes + 1
+
+
+def stamp():
+    """Changes whenever a number or a car could look different from before."""
+    return badges.stamp, entries.stamp, _changes
+
+
+def _fresh():
+    now = stamp()
+    if _made_from[0] != now:
+        _made_from[0] = now
+        for f in (_coat, _ink, _theirs, _his):
+            f.cache_clear()
+        _plates.clear()
+
+
+def _is(him, name, driver):
+    """Whether that's him: by NASCAR's number for him if both are known, or else by name."""
+    return him[1] == driver if him[1] and driver else entries.same_name(him[0], name)
+
+
+def theirs(number):
+    """Whether the paint we've got for this number is for whoever's in the car: the same driver, for the same team."""
+    _fresh()
+    return _theirs(number)
+
+
+def his():
+    """The numbers Blaney and Hocevar are in: in the race that's on show, or else as far as anybody knows."""
+    _fresh()
+    return _his()
+
+
+@functools.lru_cache(maxsize=None)
+def _theirs(number):
+    if number not in PAINT:
+        return False
+    team, *drivers = PAINTED_FOR.get(number) or (None,)
+    now_in, known = _there.get(number), entries.who(number)
+    name, driver = now_in or (known[:2] if known and (_now_on or not _there) else (None, None))
+    if not name and not driver or not drivers:
+        return True                                           # nobody's said otherwise
+    if not any(_is(him, name, driver) for him in drivers):
+        return False
+    if _now_on and known and known[2] and _is((known[0], known[1]), name, driver):
+        return entries.same_team(known[2], team)
+    return True
+
+
+@functools.lru_cache(maxsize=None)
+def _his():
+    out = []
+    for him in entries.HIS:
+        n = next((n for n, (name, driver) in _there.items() if _is(him, name, driver)), None)
+        if n is None:
+            n = entries.number_of(*him)
+            if n in _there:                                   # (somebody else is in that one here)
+                n = None
+        if n:
+            out.append(n)
+    return tuple(out)
+
+
+def real(number):
+    """His car's real number (radio/badges.py), in our colour if it goes with paint of ours that's on the car. None if there isn't one."""
+    return badges.badge(number, INKS[number] if number in INKS and theirs(number) else None)
 
 
 def paint(number):
@@ -81,11 +185,18 @@ def paint(number):
     return coat(number)[:2]
 
 
-@functools.lru_cache(maxsize=None)
 def coat(number):
     """All four: the back and sides, the roof, the nose and hood, the stripes."""
-    got = PAINT.get(number)
-    return four(got if got is not None else SPARE[sum(map(ord, number)) % len(SPARE)])
+    _fresh()
+    return _coat(number)
+
+
+@functools.lru_cache(maxsize=None)
+def _coat(number):
+    if not number.isdigit() or theirs(number):
+        return four(PAINT[number])
+    colour = badges.main_colour(number)                       # nobody's looked up what this one's like yet: a plain car, in the colour of its number
+    return four((colour, colour) if colour else (SPARE[sum(map(ord, number)) % len(SPARE)][0],) * 2)
 
 
 def four(colours):
@@ -105,7 +216,6 @@ def tracks():
 # Car numbers
 # ---------------------------------------------------------------------------
 _letters, _plates = {}, {}
-_plates_from = [0]                 # which badges.stamp they were made at
 
 
 def lettering(text, row, gap=0):
@@ -130,6 +240,11 @@ def lettering(text, row, gap=0):
             x += m[1] - 1 + gap
         _letters[key] = im
     return _letters[key]
+
+
+def red(num):
+    """Whether his number's drawn red with a white edge, till the real one's been fetched."""
+    return num in INKS and theirs(num)
 
 
 def number(text, tall):
@@ -159,15 +274,14 @@ def _fitted(im, w, h):
 def real_number(num, w, h, on=None):
     """The car's real number in a box this big, on whichever of his colours, black and white shows it up - or None
     while there isn't one (radio/badges.py)."""
-    real = badges.badge(num)
-    if real is None:
+    _fresh()
+    picture = real(num)
+    if picture is None:
         return None
-    if _plates_from[0] != badges.stamp:                       # another real number's come in: start again
-        _plates_from[0] = badges.stamp
-        _plates.clear()
     key = ("real", num, w, h, on)
-    if key not in _plates:
-        im = _fitted(real, w - 2, h)
+    got = _plates.get(key)                                    # (held on to: the other thread may clear them all)
+    if got is None:
+        im = _fitted(picture, w - 2, h)
         apart = functools.partial(_apart, im)
         back = on
         if back is None:
@@ -177,31 +291,33 @@ def real_number(num, w, h, on=None):
                 back = max(BOARD, key=apart)
         out = Image.new("RGB", (w, h), back)
         out.paste(im, ((w - im.width) // 2, (h - im.height) // 2), im)
-        _plates[key] = out, back
-    return _plates[key][0]
+        got = _plates[key] = out, back
+    return got[0]
 
 
 def plate(num, w, h, tall, edge=None):
     """A little number plate in the car's colours: his real number, or one drawn in the board's lettering."""
-    real = real_number(num, w, h)
-    if real is not None:
+    picture = real_number(num, w, h)
+    if picture is not None:
         if edge is None:
-            return real
+            return picture
         key = (num, w, h, "real", edge)
-        if key not in _plates:
+        im = _plates.get(key)
+        if im is None:
             im = Image.new("RGB", (w, h), edge)
-            im.paste(real_number(num, w - 2, h - 2), (1, 1))
+            im.paste(real_number(num, w - 2, h - 2) or picture.resize((w - 2, h - 2)), (1, 1))
             _plates[key] = im
-        return _plates[key]
+        return im
     key = (num, w, h, tall, edge)
-    if key not in _plates:
+    im = _plates.get(key)
+    if im is None:
         body, roof = paint(num)
         bright = 0.30 * body[0] + 0.59 * body[1] + 0.11 * body[2]
         im = Image.new("RGB", (w, h), edge or ((104, 108, 122) if bright < 60 else tuple(int(v * 0.55) for v in body)))      # (a black car's plate has to show up on a black board)
         im.paste(body, (1, 1, w - 1, h - 1))
         m = number(num, tall)
         at = (w - m.width + 1) // 2, (h - m.height) // 2
-        if num in RED_ON_WHITE:
+        if red(num):
             big = Image.new("L", (m.width + 2, m.height + 2), 0)
             big.paste(m, (1, 1))
             im.paste((255, 255, 255), (at[0] - 1, at[1] - 1), big.filter(ImageFilter.MaxFilter(3)))
@@ -210,7 +326,7 @@ def plate(num, w, h, tall, edge=None):
             ink = (16, 17, 22) if bright > 150 else (252, 252, 250)
         im.paste(ink, at, m)
         _plates[key] = im
-    return _plates[key]
+    return im
 
 
 # numbers small enough to go on a car's door: 4 by 5 pixels a figure
@@ -249,10 +365,10 @@ def _ink(num):
 def on_the_door(num, wide, tall, lean):
     """The car's real number for his door, no bigger than this, leaning the way the car does - or None. If the paint
     would hide it, it gets an edge of whichever of white and black shows it up."""
-    real = badges.badge(num)
-    if real is None:
+    picture = real(num)
+    if picture is None:
         return None
-    im = _fitted(real, wide, tall)
+    im = _fitted(picture, wide, tall)
     drop = int(round(im.width * abs(lean) / 16.0))
     out = Image.new("RGBA", (im.width + 2, im.height + drop + 2), (0, 0, 0, 0))
     for x in range(im.width):                                                 # a column at a time
@@ -282,7 +398,7 @@ class Speedway:
         self.pit_time = self.time_at(self.pit_f[0]), self.time_at(self.pit_f[-1])       # where pit road leaves and joins, as shares of a lap's time
         self.pictures = self._sheet("cars.png", m["pics"]["all"], 6)
         self.finished = {}                                     # cars all painted, by picture and number (see _finished)
-        self.finished_from = 0                                 # which badges.stamp they were painted at
+        self.finished_from = None                              # what stamp() was when they were painted
         self.painted = {n: self._sheet("car_%s.png" % n, m["pics"][n], 2) for n in PAINTED if n in m["pics"]}
 
     def _sheet(self, name, places, parts):
@@ -366,23 +482,24 @@ class Speedway:
     def _finished(self, i, colours, number):
         """A car as it's drawn in picture i, all painted: (it, how far left and above its place on the track it starts). They're
         kept, so that after a lap or so everybody's been painted from every side and there's only putting them down left to do."""
-        if self.finished_from != badges.stamp:                # another car's real number has come in
-            self.finished_from = badges.stamp
+        if self.finished_from != stamp():                     # another car's real number has come in, or somebody's in a different one
+            self.finished_from = stamp()
             self.finished.clear()
+            _fresh()
         key = i, number if number is not None else colours
         got = self.finished.get(key)
         if got is None:
-            mine = self.painted.get(number)
+            mine = self.painted.get(number) if number is not None and theirs(number) else None
             cut, dx, dy, door = (mine or self.pictures)[i]
             im = cut[0].copy()
-            real = on_the_door(number, 15, 8, door[2]) if door is not None and number is not None else None
+            picture = on_the_door(number, 15, 8, door[2]) if door is not None and number is not None else None
             if mine:
                 for layer in cut[1:]:
                     im.alpha_composite(layer)
             else:
                 body, roof, nose, trim = coat(number) if number is not None else four(colours)
                 layers = [(body, cut[1]), (nose, cut[2]), (roof, cut[3]), (trim, cut[4]), (None, cut[5])]
-                m = door_number(number, door[2]) if door is not None and number is not None and real is None else None
+                m = door_number(number, door[2]) if door is not None and number is not None and picture is None else None
                 if m is not None:
                     where = Image.new("L", im.size, 0)
                     where.paste(m, (int(round(door[0] - dx - m.width / 2)), int(round(door[1] - dy - m.height / 2))))
@@ -393,11 +510,11 @@ class Speedway:
                         layer = Image.new("RGBA", im.size, tuple(colour) + (0,))
                         layer.putalpha(mask)
                     im.alpha_composite(layer)
-            if real is not None:
+            if picture is not None:
                 x, y = door[0] - dx, door[1] - dy
                 if mine:                                      # (theirs have a little one painted on already)
                     im.paste(paint(number)[0] + (255,), (int(round(x - 5)), int(round(y - 3)), int(round(x + 5)), int(round(y + 3))))
-                im.alpha_composite(real, (max(0, int(round(x - real.width / 2))), max(0, int(round(y - real.height / 2)))))
+                im.alpha_composite(picture, (max(0, int(round(x - picture.width / 2))), max(0, int(round(y - picture.height / 2)))))
             if len(self.finished) >= KEPT:
                 self.finished.clear()
             got = self.finished[key] = im, dx, dy

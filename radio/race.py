@@ -26,9 +26,11 @@ import time
 
 import requests
 
+from radio import entries, nascar
 from radio.logs import _log_recovered, _log_throttled, _net_error_text
 
-SCHEDULE_URL = "https://cf.nascar.com/cacher/{year}/race_list_basic.json"
+SCHEDULE_URL = "https://cf.nascar.com/cacher/{year}/1/race_list_basic.json"           # the Cup Series' own
+SCHEDULE_ALL = "https://cf.nascar.com/cacher/{year}/race_list_basic.json"             # ...or everybody's, if that one's not there
 LIVE_URL = "https://cf.nascar.com/live/feeds/live-feed.json"
 WEEKEND_URL = "https://cf.nascar.com/cacher/{year}/1/{race}/weekend-feed.json"          # who starts where, if the live feed hasn't got it yet
 FINISH_URL = "https://cf.nascar.com/live/feeds/series_1/{race}/live_feed.json"           # ...and how one that's over ended up
@@ -79,6 +81,7 @@ Look = collections.namedtuple("Look", "clock cars order lap laps flag stage pits
 class Car:
     def __init__(self, number, name=""):
         self.number, self.name = number, name
+        self.driver = None           # the number NASCAR knows him by
         self.start = None
         self.marks = []              # [(laps done, race time he crossed the line)], oldest first
         self.lap_time = None
@@ -309,10 +312,10 @@ def _utc(text):
 
 def _parse_schedule(data):
     out = []
-    for ev in (data.get("series_1") if isinstance(data, dict) else None) or ():
+    for ev in (data if isinstance(data, list) else data.get("series_1") if isinstance(data, dict) else None) or ():
         try:
             track = TRACKS.get(int(ev.get("track_id") or 0))
-            if track is None or ev.get("race_id") is None:
+            if track is None or ev.get("race_id") is None or ev.get("series_id") not in (None, 1, "1"):
                 continue
             text = str(ev.get("race_date") or ev.get("date_scheduled") or "")
             start = _eastern(text)
@@ -469,13 +472,42 @@ def _write(path, what):
         print(f"Couldn't save {os.path.basename(path)} ({type(e).__name__}).")
 
 
+def _schedule(year):
+    """That year's races at the tracks we've drawn."""
+    for url in (SCHEDULE_URL, SCHEDULE_ALL):
+        races = _parse_schedule(_get(url.format(year=year), "race schedule"))
+        if races:
+            return races
+    return ()
+
+
+def schedule():
+    _ensure_loaded()
+    return _races
+
+
+def new_pictures(now=None):
+    """When every car's number was last due to be fetched again: noon (Eastern) on the Wednesday of Daytona 500 week, and six
+    hours before the race. Everybody's got new paint by then. The day's from NASCAR's schedule; or else it's the usual one."""
+    now = time.time() if now is None else now
+    best = 0.0
+    for year in (datetime.date.fromtimestamp(now).year, datetime.date.fromtimestamp(now).year - 1):
+        start = next((r["start_ts"] for r in schedule() if "DAYTONA 500" in r["name"].upper() and datetime.date.fromtimestamp(r["start_ts"]).year == year), None)
+        if start is None:
+            day = next(d for d, kind in nascar.races(year) if kind == "500")
+            start = _eastern(day.isoformat() + "T14:30:00")
+        day = datetime.datetime.fromtimestamp(start - 5 * 3600, datetime.timezone.utc).date()              # the day it is there (February: five hours behind)
+        wednesday = day - datetime.timedelta(days=(day.weekday() - 2) % 7)
+        best = max([best] + [t for t in (_eastern(wednesday.isoformat() + "T12:00:00"), start - 6 * 3600) if t <= now])
+    return best
+
+
 def _refresh_schedule(now):
     global _races
     today = datetime.date.fromtimestamp(now)
     found, ok = [], False
     for y in (today.year, today.year + 1) if today.month >= 11 else (today.year,):
-        data = _get(SCHEDULE_URL.format(year=y), "race schedule")
-        races = _parse_schedule(data) if data is not None else ()
+        races = _schedule(y)
         ok = ok or bool(races)
         found += races
     if found:
@@ -490,7 +522,7 @@ def _finishes_wanted(now):
     """The last race run at each track, where that isn't the one we've got: [(track, the race's number, the year)]"""
     year, last = datetime.date.fromtimestamp(now).year, {}
     for y in (year - 1, year):
-        for race in _parse_schedule(_get(SCHEDULE_URL.format(year=y), "race schedule") or {}):
+        for race in _schedule(y):
             if race["start_ts"] < now - 12 * 3600 and not any(words in race["name"].upper() for words in ("DUEL", "CLASH", "ALL-STAR")):
                 last[race["track"]] = race["track"], race["id"], y
     have = {t: (_finish(os.path.join(FINISHES, t + ".json")) or _finish(os.path.join(ASSETS, t, "finish.json")) or {}).get("id") for t in last}
@@ -544,10 +576,7 @@ def _due_live(now):
 
 def _name(who):
     """BLANEY, out of the feed's "Blaney (P)" and the like."""
-    name = str(who.get("last_name") or who.get("full_name") or "")
-    for mark in ("(", "#", "*"):
-        name = name.split(mark)[0]
-    return name.strip().upper()
+    return (entries.tidy(who.get("last_name")) or entries.surname(who.get("full_name"))).upper()
 
 
 def _take_grid(race, data):
@@ -559,15 +588,16 @@ def _take_grid(race, data):
         try:
             place, n = int(r.get("starting_position") or 0), str(r.get("car_number") or "").strip()
             if place > 0 and n:
-                found[n] = place, _name({"last_name": str(r.get("driver_fullname") or "").split(" ")[-1]})
+                found[n] = place, entries.surname(r.get("driver_fullname")).upper(), entries._driver_id(r.get("driver_id"))
         except (TypeError, ValueError, AttributeError):
             continue
     if len(found) < 10:
         return False
     if _tape is None or _tape.id != race["id"]:
         _tape, _live, _zero = Tape(race["id"], race["laps"]), {}, None
-    for n, (place, name) in found.items():
+    for n, (place, name, driver) in found.items():
         c = _tape.cars.get(n) or Car(n, name)
+        c.driver = c.driver or driver
         c.start = c.start or place
         _tape.cars = dict(_tape.cars, **{n: c})
     return True
@@ -600,6 +630,7 @@ def _take_in(race, data, seen):
             n = str(v["vehicle_number"]).strip()
             c = t.cars.get(n) or Car(n)
             c.name = _name(v.get("driver") or {}) or c.name
+            c.driver = entries._driver_id((v.get("driver") or {}).get("driver_id")) or c.driver
             c.start = int(v.get("starting_position") or 0) or c.start
             done, at, last = int(v.get("laps_completed") or 0), float(v.get("vehicle_elapsed_time") or 0), float(v.get("last_lap_time") or 0)
             if done > 0 and at > 0 and (not c.marks or done > c.marks[-1][0] and at > c.marks[-1][1]):
@@ -680,6 +711,7 @@ def tick(now=None):
     if race is not None and now >= _next_live:
         data = _get(LIVE_URL, "live feed")
         ours = data is not None and _take_in(race, data, time.time())
+        entries.learn_live(data)
         if ours:
             _log_recovered("live feed", "NASCAR live feed working again.")
         close = now > green_flag(race)[0] - 600                  # the sooner it's known they've gone green, the better the pace laps can be timed to it
@@ -689,6 +721,7 @@ def tick(now=None):
         data = _get(WEEKEND_URL.format(year=datetime.date.fromtimestamp(race["start_ts"]).year, race=race["id"]), "starting order")
         if data is not None:
             _take_grid(race, data)
+            entries.learn_weekend(data, race["id"])
     if race is None:
         _old_finishes(now)
     waits = [_next_schedule - now, _next_finish - now if _next_finish is not None else 3600.0]

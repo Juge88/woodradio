@@ -41,7 +41,7 @@ import zlib
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
-from radio import badges, passing, race, speedway
+from radio import badges, entries, passing, race, speedway
 from radio.display import HEIGHT, SCALE, SH, SW, WIDTH
 from radio.gfx import FONT
 from radio.look import PLATE, PLATE_LOOK
@@ -57,7 +57,6 @@ SMOOTH = True                    # no cloth texture over a bright sky (see radio
 FORECAST_PLATE = True            # the forecast gets a board of its own to go on (see radio.forecast)
 LAMP = "goal"
 
-FAVOURITES = ("12", "77")        # Blaney and Hocevar
 AFTER_DARK = ("bristol", "richmond", "nashville", "n_wilkesboro", "charlotte")       # the places best known for racing at night (what a preview shows first)
 LOOK = {                         # his Daytona's
     "day": dict(bg=(146, 192, 232), glow=(212, 230, 248), text=(22, 34, 70), dim=(40, 52, 86), logo=(200, 30, 40)),
@@ -729,11 +728,11 @@ class Order:
     @staticmethod
     def rows(order):
         """[(place, number)] to show: from the front, but room kept at the foot for his two."""
-        his = [(order.index(n) + 1, n) for n in FAVOURITES if n in order]
+        his = [(order.index(n) + 1, n) for n in speedway.his() if n in order]
         show = [(i + 1, n) for i, n in enumerate(order[:ROWS])]
         for place, n in sorted(his, reverse=True):
             if place > ROWS:
-                last = next(i for i in range(len(show) - 1, -1, -1) if show[i][1] not in FAVOURITES)
+                last = next(i for i in range(len(show) - 1, -1, -1) if show[i][1] not in speedway.his())
                 show.pop(last)
                 show.append((place, n))
         return sorted(show)
@@ -750,14 +749,14 @@ class Order:
             at[n] = have + step
             moving = moving or abs(y - at[n]) > 0.01
         self.at = at
-        key = tuple(want), badges.stamp
+        key = tuple(want), speedway.stamp()
         if moving or key != self.key:
             im = Image.new("RGB", (COLUMN[2] - COLUMN[0], COLUMN[3] - COLUMN[1]), DARK)
             for place, n in reversed(want):
                 y = int(round(at[n]))
                 m = speedway.number(str(place), 8)
                 im.paste((214, 216, 224) if place > 1 else (255, 216, 90), (15 - m.width, y + 1), m)
-                im.paste(speedway.plate(n, 27, 12, 8, (250, 250, 250) if n in FAVOURITES else None), (19, y))
+                im.paste(speedway.plate(n, 27, 12, 8, (250, 250, 250) if n in speedway.his() else None), (19, y))
             self.picture = im
             self.key = None if moving else key
         if self.picture is not None:
@@ -766,7 +765,7 @@ class Order:
     def top(self, frame, text, flag, now):
         """The lap, and what's left - or the time to the green, or who won - on the colour of the flag that's out."""
         dull = flag == race.YELLOW and int(now * 1.5) % 2
-        key = text, flag, dull, badges.stamp
+        key = text, flag, dull, speedway.stamp()
         if key != self.head_key:
             back, ink = HEADS[flag]
             if dull:
@@ -1123,6 +1122,7 @@ class Decor:
         show = _show(now)
         if show is None:
             return
+        speedway.on_show(show.tape.cars if show.tape is not None else None, show.began is None, now)
         what = _moment(show, now)
         _latest[:] = now, (show.race["id"], show.began), what
         step = now - self.last
@@ -1223,7 +1223,7 @@ class Decor:
             if kind in ("pace", "sweeper"):
                 at = (int(x) - 2 + 3 * blink, int(y) - TOP - int(4 + 0.24 * track.size(f)))
                 pic.paste((255, 196, 40), (at[0], at[1], at[0] + 2, at[1] + 2))
-            elif n in FAVOURITES and kind == "car" and self.named:
+            elif n in speedway.his() and kind == "car" and self.named:
                 big = track.size(f)
                 im = speedway.plate(n, 25 if badges.badge(n) else 17, 14 if badges.badge(n) else 13, 8, (250, 250, 250))
                 far = y - track.horizon < 14                              # on the far side it hangs below him, or it'd be up in the clock
@@ -1252,6 +1252,9 @@ def _grid(show):
     cars = [c for c in show.tape.cars.values() if c.start] if show.tape is not None else []
     if cars:
         return [c.number for c in sorted(cars, key=lambda c: c.start)], True
+    entered = entries.numbers() if show.began is None else ()
+    if len(entered) >= 25:                                     # (who's entered, at least)
+        return sorted(entered, key=lambda n: zlib.crc32(n.encode())), False
     name = show.race["track"]
     if name not in _stand_ins:
         last = race.last_finish(name)
