@@ -1,7 +1,7 @@
 {
-  "version": 91,
-  "url": "https://raw.githubusercontent.com/Juge88/woodradio/updates/woodradio-update-v91.tar.gz",
-  "md5": "a88333929294a86c43e5422104acd840",
-  "size": 51652675,
-  "notes": "Race day: the lettering now matches the rest of the radio, the cars carry their real numbers (your radio fetches them from NASCAR itself), and every car is in its main sponsor's colors."
+  "version": 92,
+  "url": "https://raw.githubusercontent.com/Juge88/woodradio/updates/woodradio-update-v92.tar.gz",
+  "md5": "81a34bd504d33e85c0219f99e26af9ff",
+  "size": 51658296,
+  "notes": "Race day is ready for the new season. Every car number is fetched again in Daytona 500 week and on race morning, new numbers show up as soon as NASCAR lists them, and Blaney and Hocevar are followed by name whatever cars they're in. A car with a new driver or team is painted plain, in the color of its number, until its new paint is added."
 }
