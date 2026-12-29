@@ -87,6 +87,11 @@ def _step_of(d):
     return int(math.ceil(d * STEPS - 1e-6)) if d > 0.01 else 0
 
 
+def depth():
+    """How deep it really is, 0 to 1."""
+    return _load()["depth"]
+
+
 def step(now=None):
     """The depth to draw, 0..STEPS (0 = no snow on the ground)."""
     now = now or time.time()
