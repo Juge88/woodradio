@@ -82,6 +82,7 @@ main{max-width:560px;margin:0 auto;padding:0 16px}
 .btn.primary{background:var(--needle);color:#fff}
 .btn.danger-fill{background:var(--needle);color:#fff}
 .btn.text{background:transparent;color:var(--ink2);padding:0 14px}
+#au-again:disabled{opacity:1}#au-again:disabled .t{opacity:.45}
 .btn.danger{color:var(--bad)}
 .btn.wide{width:100%}
 .btn.sm{height:38px;padding:0 16px;font-size:14px;border-radius:19px}
@@ -500,6 +501,7 @@ dialog[open] .sheet-in{animation:rise .22s ease-out}
     <div class="sub" id="m-update">
       <div class="group">
         <div class="li"><span class="lamp" id="au-lamp"></span><span class="grow"><span class="t" id="au-title">Version</span><span class="s" id="au-sub"></span></span><button class="btn sm" id="au-btn" onclick="autoAct()">Check now</button></div>
+        <button class="li tl" id="au-again" onclick="autoCheck(true)" hidden><span class="grow"><span class="t">Check again</span><span class="s" id="au-when"></span></span></button>
         <label class="li"><span class="grow"><span class="t">Update on its own</span><span class="s">New versions come from GitHub and install overnight while nothing's playing.</span></span><input type="checkbox" class="switch" id="au-on" onchange="autoToggle()"></label>
       </div>
       <h2 class="stitle">From a file</h2>
@@ -1292,31 +1294,39 @@ let au = null, auTimer = null;
 const ago = t => { const m = Math.round((Date.now()/1000 - t) / 60); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m/60)} hr ago` : `${Math.round(m/1440)} days ago`; };
 function renderAuto(){
   if(!au) return;
-  const v = au.version ? `Version ${au.version}` : "Version not set";
+  const v = au.version ? `Version ${au.version}` : "Version not set", get = au.getting;
+  const getting = get ? `Getting version ${get[0]}: ${Math.round(get[1] * 100)}%.` : "";
   let title = v, sub, lamp = "g", btn = "Check now";
-  if(au.ready){ title = `Version ${au.ready} is ready`; sub = (au.notes ? au.notes + " " : "") + (au.auto ? "Installs tonight between 3 and 5 AM." : "Tap Install to put it on."); lamp = "w"; btn = "Install now"; }
-  else if(au.busy) sub = "Checking GitHub…";
+  if(au.ready){ title = `Version ${au.ready} is ready`; sub = (au.notes ? au.notes + " " : "") + (au.auto ? "Installs tonight between 3 and 5 AM." : "Tap Install now to put it on."); lamp = "w"; btn = "Install now"; }
+  else if(au.busy) sub = getting || "Checking GitHub…";
   else if(au.error) { sub = `Couldn't check: ${au.error}`; lamp = "b"; }
   else if(au.waiting) { sub = "Waiting for the woodradio repo on GitHub to be set up."; lamp = ""; }
   else if(au.checked) sub = `Up to date. Checked ${ago(au.checked)}.`;
   else sub = "Checks GitHub a few times a day.";
   if((au.rolled_back || []).length) sub += ` Version ${au.rolled_back.slice(-1)[0]} wouldn't start, so the radio went back and skips it.`;
-  $("#au-title").textContent = au.ready ? title : v; $("#au-sub").textContent = sub;
+  $("#au-title").textContent = title; $("#au-sub").textContent = sub;
   $("#au-lamp").className = "lamp " + lamp; $("#au-btn").textContent = btn; $("#au-btn").disabled = !!au.busy;
   $("#au-btn").classList.toggle("primary", !!au.ready);
+  $("#au-again").hidden = !au.ready; $("#au-again").disabled = !!au.busy;
+  $("#au-when").textContent = au.busy ? (getting ? "There's a newer one. " + getting : "Looking for a newer one…") : au.error ? `Couldn't check: ${au.error}` : au.checked ? `Nothing newer as of ${ago(au.checked)}.` : "";
   $("#au-on").checked = au.auto !== false;
 }
 async function loadAuto(){ au = await api("/api/autoupdate").catch(() => null); renderAuto(); }
+async function autoCheck(asked){                // looks at GitHub and fetches the newest; asked: he tapped it, so say how it went
+  const had = au && au.ready;
+  try{ au = await api("/api/autoupdate", {action:"check"}); renderAuto(); }catch(e){ if(asked) toast(e.message); return; }
+  clearInterval(auTimer); let n = 0;
+  auTimer = setInterval(async () => {
+    await loadAuto();
+    if(au && au.busy && ++n < 300) return;
+    clearInterval(auTimer);
+    if(asked && au && !au.error) toast(!au.ready ? "The radio is up to date." : au.ready === had ? `Version ${au.ready} is the newest.` : `Version ${au.ready} is ready.`);
+  }, 1500);
+}
 async function autoAct(){
-  if(au && au.ready){
-    if(!await ask({title:`Install version ${au.ready} now?`, text:"The radio restarts for a few seconds. If the new version won't start, it goes back by itself.", ok:"Install"})) return;
-    try{ await pinned("/api/autoupdate", {action:"install"}); $("#u-status").textContent = "Installing…"; expectRestart(180); watchUpdate(); }catch(e){ toast(e.message); }
-    return;
-  }
-  try{ au = await api("/api/autoupdate", {action:"check"}); renderAuto();
-    clearInterval(auTimer); let n = 0;
-    auTimer = setInterval(async () => { await loadAuto(); if(!au || !au.busy || ++n > 60){ clearInterval(auTimer); if(au && !au.ready && !au.error) toast("The radio is up to date."); } }, 2000);
-  }catch(e){ toast(e.message); }
+  if(!au || !au.ready) return autoCheck(true);
+  if(!await ask({title:`Install version ${au.ready} now?`, text:"If something newer has come out, the radio gets that one instead. It restarts for a few seconds, and if the new version won't start, it goes back by itself.", ok:"Install"})) return;
+  try{ await pinned("/api/autoupdate", {action:"install"}); clearInterval(auTimer); $("#au-sub").textContent = "Checking GitHub for the newest version…"; $("#au-btn").disabled = $("#au-again").disabled = true; expectRestart(600); watchUpdate("#au-sub"); }catch(e){ toast(e.message); }
 }
 async function autoToggle(){
   const on = $("#au-on").checked;
@@ -1327,7 +1337,7 @@ async function autoToggle(){
 // updates + system
 let upTimer = null;
 async function loadUpdate(){
-  loadAuto();
+  loadAuto().then(() => { if(au && !au.busy && Date.now()/1000 - (au.checked || 0) > 30) autoCheck(false); });     // opening the page is asking
   const u = await api("/api/update").catch(() => null); if(!u) return;
   $("#u-ver").textContent = u.backup ? `The current version went in ${u.installed}.` : "There's no earlier version saved yet.";
   $("#u-back").disabled = !u.backup;
@@ -1346,15 +1356,16 @@ async function upload(){
     expectRestart(180); watchUpdate();
   }catch(e){ $("#u-status").textContent = e.message; toast(e.message); }
 }
-function watchUpdate(){
+function watchUpdate(where="#u-status"){
   clearInterval(upTimer); let restarting = false, gone = 0;
+  const say = t => { $(where).textContent = t; };
   upTimer = setInterval(async () => {
     try{
       const u = await (await fetch("/api/update", {cache:"no-store"})).json();
-      if(restarting && u.state !== "restarting"){ clearInterval(upTimer); $("#u-status").textContent = "Updated and running."; toast("Update installed."); loadUpdate(); return; }
-      $("#u-status").textContent = u.msg; if(u.state === "restarting") restarting = true;
-      if(u.state === "failed") clearInterval(upTimer);
-    }catch(e){ restarting = true; gone++; $("#u-status").textContent = `Restarting the radio… ${gone * 2}s`; }
+      if(restarting && u.state !== "restarting"){ clearInterval(upTimer); if(where === "#u-status") say("Updated and running."); toast("Update installed."); loadUpdate(); return; }
+      say(u.msg); if(u.state === "restarting") restarting = true;
+      if(u.state === "failed"){ clearInterval(upTimer); if(where !== "#u-status"){ toast(u.msg); loadAuto(); } }
+    }catch(e){ restarting = true; gone++; say(`Restarting the radio… ${gone * 2}s`); }
   }, 2000);
 }
 async function rollback(){

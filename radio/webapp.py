@@ -518,7 +518,7 @@ def _bluetooth():
 # ---------------------------------------------------------------------------
 # Updates from the phone
 # ---------------------------------------------------------------------------
-_update = {"state": "idle", "msg": "", "ts": 0.0}
+_update = {"state": "idle", "msg": "", "ts": 0.0, "touched": False}       # touched: the new files have started going in
 
 
 def _check_tarball(path):
@@ -537,14 +537,14 @@ def _check_tarball(path):
 
 def _install_update():
     try:
-        _update.update(state="checking", msg="Checking the file...", ts=time.time())
+        _update.update(state="checking", msg="Checking the file...", ts=time.time(), touched=False)
         members = _check_tarball(UPLOAD)
         _update.update(state="backup", msg="Saving a copy of the current version...")
         subprocess.run(["tar", "czf", BACKUP, "-C", HOME, "--exclude=__pycache__",
                         "--exclude=woodradio/settings", "--exclude=woodradio/.cache*", os.path.basename(BASE)],
                        check=True, timeout=600)
         has_post = any(m.name == "woodradio/tools/post_update.sh" for m in members)
-        _update.update(state="installing", msg="Installing...")
+        _update.update(state="installing", msg="Installing...", touched=True)
         _extract(UPLOAD, members)
         if has_post and os.path.exists(os.path.join(BASE, "tools", "post_update.sh")):
             _update.update(msg="Finishing system changes...")
