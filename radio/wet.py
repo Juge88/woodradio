@@ -106,6 +106,19 @@ class Glass:
         return any(d.goes for d in self.drops)
 
     # ------------------------------------------------------------------
+    def melt(self, spots, much):
+        """Meltwater, at some of these spots: [(x, y, smallest, biggest)]. much: how many, on average."""
+        rng = self.rng
+        while spots and much > 0:
+            if rng.random() < much:
+                x, y, small, big = rng.choice(spots)
+                self._land(x + rng.uniform(-1, 1), y + rng.uniform(0, 1.5), rng.uniform(small, big))
+            much -= 1
+        if len(self.drops) > MOST * 0.5:                                       # (a thaw goes on for hours: the oldest little ones dry up)
+            for d in [d for d in self.drops if not d.goes and d.r < 2.2][:8]:
+                self.drops.remove(d)
+            self.version += 1
+
     def step(self, now, level, fine=False, share=1.0):
         """Move everything on. level: how hard it's raining, 0 for not at all. share: how much of the usual water."""
         dt = 0.0 if self.last is None else max(0.0, min(0.5, now - self.last))

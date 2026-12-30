@@ -25,6 +25,7 @@ Where things live:
 
 from PIL import Image
 import datetime
+import random
 import time
 import signal
 import sys as _sys
@@ -39,7 +40,7 @@ from radio.face import (bulb_breathe, draw_volume_gauge, face_content_key, rende
 from radio.forecast import draw_forecast_overlay
 from radio.logs import _log_throttled
 import radio.health as health
-from radio import dial, dialpops, weatherfx
+from radio import dial, dialpops, lamps, weatherfx
 import themes.gust as theme_gust
 from radio.gfx import (_radial_glow, _render_section_times, fonts, Lamp, NeedlePhysics,
     PROFILING, smoothstep)
@@ -295,6 +296,9 @@ def main_loop():
 
     prev_sleeping_state = False  # tracks sleeping flag from the previous tick
     _wx = weatherfx.WeatherFX()
+    _lamps = lamps.Lamps()        # the plain dial's two bulbs: a loose one, and what a storm does to them
+    _struck = None                # the last bolt of lightning that shook the needle
+    _jolts = []                   # [(when, how hard)] still to come from it
     _kick_key = None              # which themes (and day/night) were showing last frame
     _busy_until = 0.0             # full speed until then (see IDLE_FPS)
     _next_yield_check = 0.0       # when to next check whether a theme preview should step aside
@@ -481,6 +485,8 @@ def main_loop():
             lamp_level = round(lamp.level(t, dt) / 0.004) * 0.004
             bulb_level = bulb_breathe(t)
 
+            while _jolts and now_ts >= _jolts[0][0]:
+                needle.velocity += _jolts.pop(0)[1]
             if weather_temp is not None:
                 needle_value = needle.step(weather_temp, dt)
             else:
@@ -573,6 +579,13 @@ def main_loop():
                 else:
                     frame = _cached_clock_frame
 
+                if _plain and not transitioning and not reappearing:
+                    if _wx.bulb_now(now_ts) and current_night_mode:
+                        _lamps.play_up(now_ts)
+                    frame = _lamps.draw(frame, now_ts, current_night_mode,
+                                        quiet=(_forecast_showing or digit_roll_active or _wx.kind is not None or _wx.deep > 0.01
+                                               or _wx.frost > 0.05 or now_ts - state._volume_last_change_ts < 10))
+
                 if _forecast_showing:
                     frame = frame.copy()
                     (dialpops.forecast if _plain else draw_forecast_overlay)(frame, current_night_mode, _forecast_data)
@@ -642,7 +655,14 @@ def main_loop():
                             _d.gust.next_at = now_ts + 1.0
                 theme_gust.WIND = 1.0 if _no_weather else _wx.wind_factor()
                 if not _no_weather:
-                    frame = _wx.draw(frame, current_night_mode, now_ts, on_art=is_playing, plain=_look_owner is None)
+                    frame = _wx.draw(frame, current_night_mode, now_ts, on_art=is_playing, plain=_look_owner is None,
+                                     look=getattr(_look_owner, "NAME", None))
+                if _wx.bolt is not None and _wx.bolt[0] != _struck:
+                    _struck = _wx.bolt[0]
+                    if _plain:                           # lightning: the lamps sag, and the needle jumps
+                        _lamps.strike(now_ts, current_night_mode)
+                        _way = random.choice((-1, 1))
+                        _jolts = [(now_ts + 0.04, _way * random.uniform(8, 13)), (now_ts + 0.30, -_way * random.uniform(4, 8))]
             except Exception:
                 _log_throttled("weatherfx", f"weather effect error (skipped):\n{traceback.format_exc(limit=4)}",
                                every=600.0)
@@ -725,6 +745,7 @@ def main_loop():
                        or (controls._last_tap_ts and now_ts - controls._last_tap_ts < TAP_PULSE_DURATION)
                        or now_ts < state.toast[1] + 0.5
                        or dialpops.busy(now_ts)
+                       or (_plain and _lamps.busy(now_ts))
                        or (_wx.busy(now_ts) and not _no_weather)
                        or any((themes.gust_busy(decor) if is_playing else themes.decor_busy(decor))
                               for theme, decor in theme_decor

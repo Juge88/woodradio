@@ -99,8 +99,11 @@ _pen_places = {}
 
 def ready():
     """Is the plain face showing, with everything it needs in place?"""
-    if not CRISP or themes.look_theme() is not None:
-        return False
+    return CRISP and themes.look_theme() is None and have_parts()
+
+
+def have_parts():
+    """Are the dial's parts there to use? (The song screen is lit with them whatever theme's on.)"""
     if "ok" not in _parts:
         try:
             _load()

@@ -4,6 +4,8 @@ as it's really snowing, and melts away after.
 
 Each number carries its own. When one changes, what was lying on it slides off, and the new one starts
 bare and catches up - so the hour's always the snowiest, and the last figure of the minutes the least.
+
+When it thaws, it goes heavy and wet: now and then what's left on a number lets go all at once.
 """
 import functools
 import math
@@ -236,6 +238,8 @@ class Lying:
         self.falling = []                    # [(picture, x, y, when it let go)]
         self.shown = None
         self.last = {}                       # what each part had on it last, to go on with
+        self.bare = {}                       # figures whose snow has slid off in the thaw, and when
+        self.next_slip = None
 
     def _put(self, frame, name, got, night, plain):
         got = got or self.last.get((name, night, plain))
@@ -246,11 +250,12 @@ class Lying:
     def busy(self, now):
         return any(now - f[3] < SLIDE for f in self.falling)
 
-    def draw(self, frame, deep, night, plain, hour, minute, now, quick=False, date=None, settled=True):
-        """deep: 0 to 1. quick: a preview, where it all goes faster."""
+    def draw(self, frame, deep, night, plain, hour, minute, now, quick=False, date=None, thaw=0.0):
+        """deep: 0 to 1. quick: a preview, where it all goes faster. thaw: how fast it's melting, 0 to 1."""
         if deep <= 0.01:
             self.since.clear()
             self.last.clear()
+            self.bare.clear()
             self.falling, self.shown = [], None
             return
         places = _places(hour, minute, plain)
@@ -261,8 +266,25 @@ class Lying:
                 self.since[key] = now - 1e6 if first else now + 0.4                                                      # (it comes up as the minute rolls)
         for key in [k for k in self.since if k not in names]:
             del self.since[key]
+        if thaw <= 0:
+            for key in self.bare:                                                                                        # snowing again: it starts over on these
+                if key in self.since:
+                    self.since[key] = now
+            self.bare.clear()
+            self.next_slip = None
+        else:
+            wait = random.uniform(13, 22) if quick else random.uniform(60, 240) / (0.4 + thaw)
+            self.next_slip = self.next_slip or now + wait
+            if now >= self.next_slip:
+                self.next_slip = now + wait
+                ready = [k for k in names if self.shown and k in self.shown and k[1] != ":"]
+                if ready:
+                    self.bare[random.choice(ready)] = now
+        self.bare = {k: t for k, t in self.bare.items() if k in names}
         out = {}
         for key, (c, x, y) in zip(names, places):
+            if key in self.bare:
+                continue
             got = min(1.0, max(0.0, (now - self.since[key]) / (CATCHES_UP / (12.0 if quick else 1.0)))) ** 0.7
             step = int(math.ceil(STEPS * deep * got - 0.01))
             if step > 0:
@@ -271,7 +293,7 @@ class Lying:
                     self.last[key, night, plain] = got
                     out[key] = got[0], x + got[1], y + got[2]
         if self.shown:
-            self.falling += [(im, x, y, now) for key, (im, x, y) in self.shown.items() if key not in names]
+            self.falling += [(im, x, y, now) for key, (im, x, y) in self.shown.items() if key not in names or self.bare.get(key) == now]
         self.shown = out
         self.falling = [f for f in self.falling if now - f[3] < SLIDE]
         for im, x, y in out.values():

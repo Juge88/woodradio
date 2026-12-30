@@ -10,11 +10,15 @@ it's coming down taken from OpenWeather's condition code:
   thunderstorm     heavy rain, and every so often a lightning bolt forks down
                    the sky with a short flicker of light around it (never a
                    full-screen flash - those paint down this screen as bands)
+                   On the plain dial the lamps sag with it and the needle jumps (radio/lamps.py)
   snow             flakes near and far, out of focus up close, drifting down;
                    it piles up on the clock and along the bottom of the glass
                    (radio/snowlay.py) for as long as it really snows, and on
                    the Valentine's, Thanksgiving and New Year's scenes too
                    (radio/snowpack.py)
+  freezing         frost creeps in from the corners of the glass (radio/ice.py), melting back as it
+                   warms up. Snow on the clock drips as it thaws, runs down the glass and slips off
+                   the numbers, and if that freezes again it hangs off them as icicles
   wind             on a windy day (15+ mph, or gusts 25+) the theme's gust
                    comes round more often and blows faster; the plain face
                    gets its own gust of leaves
@@ -39,7 +43,7 @@ import functools
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
-from radio import settings, snowlay, snowpack, wet
+from radio import ice, settings, snowlay, snowpack, wet
 from radio.display import even_red, HEIGHT, WIDTH
 
 WINDY_MPH, GUSTY_MPH = 15, 25
@@ -47,7 +51,8 @@ LIGHTNING_EVERY = (14, 40)      # seconds between bolts in a thunderstorm
 PREVIEW_SECONDS = 90
 SMALL_PRINT = ((178, 184, 300, 214), (0, 216, 480, 250), (398, 20, 456, 42))     # the plain face's date, scale and ON AIR
 RAIN_FPS = 10.0                 # the face's speed while it rains - the same as the now-playing screen (main.PLAYING_FPS)
-KINDS = ("rain", "drizzle", "storm", "snow", "wind")
+KINDS = ("rain", "drizzle", "storm", "snow", "wind", "frost", "thaw", "icicles", "bulb")
+STILL = ("frost", "thaw", "icicles", "bulb")       # (the previews of these have nothing falling)
 
 _rng = random.Random()
 
@@ -62,6 +67,8 @@ def current(condition, extra, now=None):
         k = pv["kind"]
         if k == "wind":
             return None, 0.0, True
+        if k in STILL:
+            return None, 0.0, False
         return k, (0.4 if k == "drizzle" else 0.8), False
     if s.get("weather_fx", "auto") == "off":
         return None, 0.0, False
@@ -287,6 +294,11 @@ class WeatherFX:
         self.splashes = []            # [(x, y, when)]
         self.previewing = 0.0         # when the app's preview was started, or 0
         self.deep = 0.0               # how deep the snow on the clock is, 0 to 1
+        self.frost = self.icy = self.thaw = 0.0     # frost, icicles, and how fast it's all melting
+        self.bulb_at = None           # when to show the app's preview of the tired bulb next
+        self.ice_on_glass, self.icicles = ice.Frost(), ice.Icicles()
+        self._melted_at = None
+        self._evened = (None, None)   # a face, and the same with its red evened out
         self._ledges_for = None
         self.snowing_since = None
 
@@ -297,9 +309,11 @@ class WeatherFX:
         self.kind, self.level, self.windy = current(condition, extra, now)
         pv = (settings.view("settings") or {}).get("weather_preview") or {}
         previewing = bool(pv.get("kind")) and now < float(pv.get("until") or 0)
+        temp = (extra or {}).get("temp")
         try:                                     # snow piling up on the holiday scenes (radio/snowpack.py)
             if not previewing:
-                snowpack.update(self.kind, self.level, (extra or {}).get("temp"), now)
+                snowpack.update(self.kind, self.level, temp, now)
+                ice.update(temp, snowpack.depth(), now)
             elif self.kind == "snow":
                 snowpack.update("snow", 1.0, None, now, preview=True)
         except Exception:
@@ -312,6 +326,16 @@ class WeatherFX:
             self.previewing = now
         # (a preview hasn't got two hours: its snow piles up in half a minute)
         self.deep = min(1.0, (now - self.previewing) / 30.0) if previewing and self.kind == "snow" else snowpack.depth()
+        self.frost, self.icy = ice.now_on_glass()
+        self.thaw = 0.0 if self.kind == "snow" else ice.thawing(temp)
+        if previewing:
+            self._show(pv["kind"], now - self.previewing)
+        elif (settings.view("settings") or {}).get("weather_fx", "auto") == "off":
+            self.frost = self.icy = 0.0
+        if not previewing or pv["kind"] != "bulb":
+            self.bulb_at = None
+        elif started or self.bulb_at is None:
+            self.bulb_at = now + 1.5
         if started and now < float(pv.get("until") or 0):
             # show it straight away: the first bolt in a couple of seconds, the wind now
             self.bolt, self.bolt_at = None, now + 1.5
@@ -319,6 +343,27 @@ class WeatherFX:
                 self.wind_gust.next_at = now
             return True
         return False
+
+    def bulb_now(self, now):
+        """The app's previewing the tired bulb, and it's time it played up."""
+        if self.bulb_at is None or now < self.bulb_at:
+            return False
+        self.bulb_at = now + 14.0
+        return True
+
+    def _show(self, kind, e):
+        """A preview's own cold spell or thaw, e seconds in: a morning's worth in a minute and a half."""
+        def ease(a, b):
+            x = min(1.0, max(0.0, (e - a) / float(b - a)))
+            return x * x * (3 - 2 * x)
+        self.frost = self.icy = self.thaw = 0.0
+        if kind == "frost":
+            self.frost, self.thaw = min(1.0, max(0.0, e - 1) / 38.0) * (1 - ease(56, 88)), float(e > 56)
+        elif kind == "thaw":
+            self.deep, self.thaw = 0.9 * (1 - ease(10, 86)), float(e > 3)
+        elif kind == "icicles":
+            self.icy, self.thaw = ease(1, 30) * (1 - ease(58, 88)), float(e > 56)
+            self.deep = 0.5 * (1 - ease(56, 84))
 
     def wind_factor(self):
         """How much harder the gusts blow (and how much more often) today."""
@@ -331,7 +376,7 @@ class WeatherFX:
     def busy(self, now):
         """Lightning wants full speed for its second; so does a windy-day gust,
         and snow sliding off a number."""
-        return self.lying.busy(now) or (self.bolt is not None and now - self.bolt[0] < 1.0) or \
+        return self.lying.busy(now) or self.icicles.busy(now) or (self.bolt is not None and now - self.bolt[0] < 1.0) or \
             (self.wind_gust is not None and self.wind_gust.active())
 
     def _leaves(self):
@@ -346,17 +391,35 @@ class WeatherFX:
             cols = [("maple", (96, 150, 70)), ("oak", (120, 168, 84)), ("maple", (70, 128, 60)), ("petal", (250, 230, 236))]
         return Gust(cols, every=(25, 60), count=22)
 
-    def draw(self, frame, night_mode, now, on_art=False, plain=False):
+    def draw(self, frame, night_mode, now, on_art=False, plain=False, look=None):
+        """look: which holiday's face it's going on, if any."""
         kind = self.kind
         wind = self.windy and plain
         falls = kind in ("rain", "drizzle", "storm")
         lies = self.deep > 0.01 and not on_art
+        frosty = self.frost > 0.01 and not on_art
+        icy = self.icy > 0.02 and plain
         if not lies:
             self.lying.draw(None, 0, False, plain, "", "", now)
-        if kind is None and not wind and not lies and not self.glass.wet():
+        if not icy:
+            self.icicles.clear()
+        if kind is None and not wind and not lies and not frosty and not icy and not self.glass.wet():
             self.glass.last = now
             return frame
-        frame = even_red(frame.convert("RGB") if frame.mode != "RGB" else frame)
+        # what only changes now and then is kept as it was for as long as the face underneath is the same one
+        clock = datetime.datetime.now()
+        hour, minute = clock.strftime("%I").lstrip("0") or "12", clock.strftime("%M")
+        if self._evened[0] is not frame:
+            self._evened = frame, even_red(frame.convert("RGB") if frame.mode != "RGB" else frame)
+        frame = self._evened[1]
+        if frosty:
+            frame = self.ice_on_glass.draw(frame, self.frost, bool(night_mode), look)
+        if icy:
+            frame = self.icicles.on(frame, self.icy, bool(night_mode), hour, minute, now, quick=bool(self.previewing))
+        if kind is None and not wind and not lies and not self.glass.wet() and self.thaw <= 0:
+            self.glass.last = now
+            return frame
+        frame = frame.copy()
         if wind:
             if self.wind_gust is None:
                 self.wind_gust = self._leaves()
@@ -364,13 +427,15 @@ class WeatherFX:
             self.wind_gust.maybe_start(now)
             self.wind_gust.draw(frame, night_mode and not on_art, now)
         tone = "art" if on_art else ("night" if night_mode else "day")
-        clock = datetime.datetime.now()
-        hour, minute = clock.strftime("%I").lstrip("0") or "12", clock.strftime("%M")
         if lies:
             self.lying.draw(frame, self.deep, bool(night_mode), plain, hour, minute, now, quick=bool(self.previewing),
-                            date=(clock.strftime("%a").upper(), clock.strftime("%b %d").upper()))
+                            date=(clock.strftime("%a").upper(), clock.strftime("%b %d").upper()), thaw=self.thaw)
         if kind == "storm":
             self._lightning(frame, now, tone)
+        melts = self.thaw > 0 and not on_art and (lies or icy or frosty)
+        if melts:
+            self._melt(now, plain, hour, minute, lies, icy, frosty)
+        self._melted_at = now if melts else None
         if falls or kind == "snow" or self.glass.wet():
             pic = np.array(frame)
             if falls:
@@ -383,6 +448,22 @@ class WeatherFX:
             self._wet(pic, tone, now, (self.level if kind != "storm" else 1.0) if falls else 0.0, kind == "drizzle", plain, on_art, hour, minute)
             frame = Image.fromarray(pic)
         return frame
+
+    def _melt(self, now, plain, hour, minute, lies, icy, frosty):
+        """The thaw: water off the snow, the icicles and the edge of the frost, which then runs down the glass."""
+        dt = min(0.5, now - self._melted_at) if self._melted_at else 0.0
+        fast = dt * self.thaw * (2.0 if self.previewing else 1.0)
+        g = self.glass
+        if lies and plain:
+            low, wet_now = snowlay.undersides(hour, minute), min(1.0, 0.25 + self.deep)
+            g.melt([(x, y, 1.9, 3.2) for x, y in low], 2.3 * fast * wet_now)
+            g.melt([(x + _rng.uniform(-20, 18), y - _rng.uniform(4, 84), 0.7, 1.9) for x, y in low], 1.5 * fast * wet_now)
+        elif lies:
+            g.melt([(_rng.uniform(20, WIDTH - 20), _rng.uniform(70, 170), 0.9, 2.2)], 0.9 * fast * min(1.0, 0.25 + self.deep))
+        if icy and self.icicles.tips:
+            g.melt([(x, y, 1.6, 2.6) for x, y in self.icicles.tips], 1.6 * fast)
+        if frosty:
+            g.melt([(x, y, 1.0, 2.7) for x, y in ice.frost_edge(self.frost, _rng, 2)], 3.2 * fast)
 
     def _wet(self, pic, tone, now, level, fine, plain, on_art, hour, minute):
         """What's on the glass. Less of it over a scene or a song's artwork, which there's more to see of."""

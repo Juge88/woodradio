@@ -449,7 +449,7 @@ dialog[open] .sheet-in{animation:rise .22s ease-out}
         <p class="cap" style="margin:6px 0 0">Seconds the Flyers' goals and the race cars wait, so they don't beat the TV.</p></div>
       <h2 class="stitle">Weather</h2>
       <div class="group">
-        <label class="li"><span class="grow"><span class="t">Weather on the screen</span><span class="s">Rain, storms, snow and wind from the real weather, everywhere on the screen.</span></span><input type="checkbox" class="switch" id="w-fx" onchange="saveWeatherFx()"></label>
+        <label class="li"><span class="grow"><span class="t">Weather on the screen</span><span class="s">Rain, storms, snow, frost and wind from the real weather, everywhere on the screen.</span></span><input type="checkbox" class="switch" id="w-fx" onchange="saveWeatherFx()"></label>
         <div class="li" style="display:block">
           <span class="s" style="margin:0 0 10px 2px" id="w-place"></span>
           <div class="fieldrow" style="margin:0"><input class="field" type="tel" id="w-zip" placeholder="ZIP code" autocomplete="off"><button class="btn" onclick="saveZip()">Set</button></div>
@@ -459,6 +459,8 @@ dialog[open] .sheet-in{animation:rise .22s ease-out}
           <div class="wxrow">
             <button class="btn" onclick="wxPreview('rain')">Rain</button><button class="btn" onclick="wxPreview('drizzle')">Drizzle</button><button class="btn" onclick="wxPreview('storm')">Storm</button>
             <button class="btn" onclick="wxPreview('snow')">Snow</button><button class="btn" onclick="wxPreview('wind')">Wind</button>
+            <button class="btn" onclick="wxPreview('frost')">Frost</button><button class="btn" onclick="wxPreview('icicles')">Icicles</button><button class="btn" onclick="wxPreview('thaw')">Thaw</button>
+            <button class="btn" onclick="wxPreview('bulb')">Loose bulb</button>
             <button class="btn text" onclick="wxPreview('')">Stop</button>
           </div>
         </div>
@@ -1230,7 +1232,7 @@ async function saveWeatherFx(){
   catch(e){ toast(e.message); }
 }
 async function wxPreview(k){
-  try{ await api("/api/settings", {weather_preview: k}); toast(k ? "Showing " + k + " on the radio for a minute and a half." : "Back to the real weather."); }
+  try{ await api("/api/settings", {weather_preview: k}); toast(k === "bulb" ? "The right-hand bulb acts up for a minute and a half. You'll only see it on the plain dial at night." : k ? "Showing " + k + " on the radio for a minute and a half." : "Back to the real weather."); }
   catch(e){ toast(e.message); }
 }
 async function saveSettings(){
