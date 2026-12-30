@@ -1,7 +1,7 @@
 {
-  "version": 97,
-  "url": "https://raw.githubusercontent.com/Juge88/woodradio/updates/woodradio-update-v97.tar.gz",
-  "md5": "501c1c8cab86781aeee748cf798ff825",
-  "size": 52008763,
-  "notes": "Frost round the glass on freezing mornings, icicles, and snow that drips and runs as it thaws. Lightning makes the dial's lights sag and the needle jump. One of the bulbs under the dial is a little loose. The song screen is lit like the dial."
+  "version": 98,
+  "url": "https://raw.githubusercontent.com/Juge88/woodradio/updates/woodradio-update-v98.tar.gz",
+  "md5": "b63599a81d6bc320c827f1dc7f60568f",
+  "size": 52010158,
+  "notes": "The radio always goes straight to the newest version, even with an older one downloaded and waiting. The Updates page checks when you open it, and there's a Check again row."
 }
