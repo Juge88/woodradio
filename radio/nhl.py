@@ -213,7 +213,8 @@ def _parse_plays(data):
         x, y = d.get("xCoord"), d.get("yCoord")
         if kind not in ("whistle", "end") and (owner is None or (kind != "penalty" and (x is None or y is None))):
             continue
-        home_right = p.get("homeTeamDefendingSide") == "right"
+        side, n = p.get("homeTeamDefendingSide"), period.get("number") or 1
+        home_right = side == "right" if side in ("left", "right") else _ends.get(home.get("abbrev"), True) == (n % 2 == 1)
         up = (5, True, 5, True)
         code = str(p.get("situationCode") or "")
         if len(code) == 4 and code.isdigit():        # away goalie, away skaters, home skaters, home goalie
@@ -234,6 +235,75 @@ def _note_clock(game_id, seen, period, left, running):
     new = dict(_clocks)
     new[game_id] = ((_clocks.get(game_id) or ()) + ((seen, period, left, bool(running)),))[-90:]
     _clocks = new
+
+
+# ----------------------------------------------------------------------
+# Which end's whose. Every building starts its games the same way round, and they change
+# ends each period (overtime too). So it's known before the first play's in: from the last
+# game there. True where the home team starts out defending the right-hand net.
+# ----------------------------------------------------------------------
+_ends = {"PHI": True, "SEA": False, "CHI": True}
+_ends_loaded = False
+_next_ends = 0.0
+
+
+def _load_ends():
+    global _ends_loaded, _ends
+    if _ends_loaded:
+        return
+    _ends_loaded = True
+    try:
+        with open(ENDS_FILE) as f:
+            _ends = dict(_ends, **{str(k): bool(v) for k, v in json.load(f).items()})
+    except (OSError, ValueError, AttributeError):
+        pass
+
+
+def _note_ends(data):
+    """Learn it from a game's play list, as the NHL sends it."""
+    global _ends
+    home = ((data.get("homeTeam") or {}).get("abbrev")) if isinstance(data, dict) else None
+    for p in (data.get("plays") if home else None) or ():
+        side, period = p.get("homeTeamDefendingSide"), (p.get("periodDescriptor") or {}).get("number")
+        if side in ("left", "right") and isinstance(period, int):
+            right = (side == "right") == (period % 2 == 1)
+            _load_ends()
+            if _ends.get(home) != right:
+                _ends = dict(_ends, **{home: right})
+                _save(ENDS_FILE, lambda tmp: _write_json(tmp, _ends))
+            return True
+    return False
+
+
+def _write_json(path, what):
+    with open(path, "w") as f:
+        json.dump(what, f)
+
+
+def _building(g):
+    return TEAM if g.get("home") else g.get("opponent")
+
+
+def way(g, period):
+    """+1 if we shoot at the right-hand net in this period of this game, or -1."""
+    got = _plays.get(g.get("id"))
+    for p in (got[1] if got else ()):
+        if p.way is not None and p.period:
+            return p.way if (p.period - period) % 2 == 0 else -p.way
+    _load_ends()
+    first = 1 if _ends.get(_building(g), True) != bool(g.get("home")) else -1
+    return first if period % 2 == 1 else -first
+
+
+def _look_up_ends(g):
+    """For a building we haven't been in: how the last game there went."""
+    home = _building(g)
+    data = _get_json(SCHEDULE_URL.format(team=home), "ends", blocks=False)
+    games = [x for x in (data.get("games") if isinstance(data, dict) else None) or () if isinstance(x, dict)
+             and (x.get("homeTeam") or {}).get("abbrev") == home and x.get("gameState") in FINAL_STATES and not x.get("neutralSite")]
+    if not games:
+        return False
+    return _note_ends(_get_json(PLAYS_URL.format(id=games[-1].get("id")), "ends", blocks=False) or {})
 
 
 def play_list(game_id):
@@ -348,6 +418,8 @@ def next_game(now=None):
 DROP_AFTER = {"local": 8 * 60, "national": 12 * 60, "playoffs": 20 * 60}      # to begin with
 DROPS_FILE = os.path.join(CACHE_DIR, "nhl_puck_drops.json")
 DROPS_KEPT = 7
+ENDS_FILE = os.path.join(CACHE_DIR, "nhl_ends.json")
+ENDS_AHEAD = 24 * 3600     # find out about a building this long before a game there
 
 
 def _drop_kind(g):
@@ -594,6 +666,7 @@ def _refresh_plays(g):
     if plays is None:
         return False
     _log_recovered("plays", "NHL play list working again.")
+    _note_ends(data)
     seen, clock = time.time(), data.get("clock") or {}
     if data.get("gameState") in LIVE_STATES and not clock.get("inIntermission"):
         _note_clock(g["id"], seen, (data.get("periodDescriptor") or {}).get("number"), _clock_seconds(clock.get("timeRemaining")), clock.get("running"))
@@ -652,7 +725,7 @@ def _refresh_backup(g, now):
 def tick(now=None):
     """Do whatever's due. Called from the network worker; returns how many
     seconds until it next needs calling."""
-    global _next_schedule, _next_live, _next_logo, _next_backup, _next_plays, _next_stars
+    global _next_schedule, _next_live, _next_logo, _next_backup, _next_plays, _next_stars, _next_ends
     now = now if now is not None else time.time()
     if not _loaded_disk_cache:
         _load_disk_cache()
@@ -691,6 +764,13 @@ def tick(now=None):
     elif g is not None and now >= _next_plays and g.get("state") in LIVE_STATES:
         answered = _refresh_plays(g)
         _next_plays = now + (PLAYS_POLL_SECONDS if answered and not g.get("intermission") else LIVE_POLL_SECONDS)
+
+    coming = next_game(now)
+    if coming is not None and coming["start_ts"] - now < ENDS_AHEAD and now >= _next_ends:
+        _load_ends()
+        if _building(coming) not in _ends:
+            _look_up_ends(coming)
+        _next_ends = now + 3600
 
     over = theme_game(now)
     if over is not None and (over.get("state") not in FINAL_STATES or over["id"] in _stars):

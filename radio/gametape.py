@@ -28,6 +28,7 @@ import threading
 
 from radio import nhl
 
+CHANGE_ENDS = 40.0                     # seconds after the horn: the next lot of play's from the other ends
 AHEAD = 45.0                   # how far ahead the rink hears about a play (seconds)
 SHORTEST = 20.0                # with less time in hand than this, plays would turn up after they're due
 LAG_GUESS = 12.0               # until there's been a goal to learn it from (a shade late beats spoiling it)
@@ -207,4 +208,8 @@ class Tape:
         left = cur.zero - shown
         running = not waiting and (cur.end is None or left > cur.end)
         left = max(cur.end or 0, min(cur.top, left))
-        return Look(script, left, running, tuple(shots), up_next or (last or cur.plays[0]).up or (5, True, 5, True), cur.plays[0].way)
+        way, over = cur.plays[0].way, cur.plays[-1].kind == "end" and shown - (cur.zero - cur.end) > CHANGE_ENDS
+        if over:                               # that period's done with: they come back out at the other ends
+            after = next((r for r in self.runs if r.period > cur.period and r.plays), None)
+            way = after.plays[0].way if after is not None else -way
+        return Look(script, left, running, tuple(shots), up_next or (last or cur.plays[0]).up or (5, True, 5, True), way)

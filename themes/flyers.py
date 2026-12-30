@@ -991,6 +991,15 @@ class Decor:
             return Evening("flood", u, ("FLYERS WIN", "SHOTS 31-27"), (1.0 - min(1.0, u * 1.15)) ** 1.4)
         return Evening(name, u, ("FLYERS WIN", "SHOTS 31-27") if name == "won" else ("SHOTS 26-19", ""))
 
+    @staticmethod
+    def _way(g):
+        """Which net we're shooting at, going by the building and the period (see radio/nhl.py)."""
+        if g is None:
+            return 1
+        live = g.get("state") in nhl.LIVE_STATES and not _waiting_for_puck(g)
+        period = (g.get("period") or 1) + (1 if g.get("intermission") else 0) if live or g.get("state") in nhl.FINAL_STATES else 1
+        return nhl.way(g, period)
+
     def _follow(self, now, g, ours, theirs):
         """The game as it's being played: the real plays when there's a list of them, else made up but for the goals.
         Says what the panel should, if the list knows better."""
@@ -999,12 +1008,12 @@ class Decor:
         if g is not None and g.get("source") != "backup" and g.get("period_type") != "SO":
             look = self.tape.look(now, _goal_delay(now), g["id"], goals)
         if look is not None:
-            game.way = look.way
+            game.ends(look.way)
             game.follow([(game.t + when - now, play) for when, play in look.script], look.up, look.running)
         else:
             game.follow(None)
             game.goals_coming([(game.t + due - now, team, name) for due, team, name in goals])
-            game.way = -1 if ((g or {}).get("period") or 1) % 2 == 0 else 1            # they change ends each period
+            game.ends(self._way(g))
         for team, n in enumerate((ours, theirs)):
             if n and not (game.scored and game.scored[1] == team) and not (game.flight and game.flight[4] == "goal"):
                 game.goal_now(team)
@@ -1028,6 +1037,8 @@ class Decor:
         step = min(0.2, max(0.0, now - self.last))
         self.last = now
         self._dress(nhl.TEAM, (g or {}).get("opponent") or "BOS", (g or {}).get("home", True))
+        if self.preview_t0 is None and (self.scene != "play" or self.scene != scene_was):
+            game.ends(self._way(g))
         if self.scene != scene_was:
             if self.scene == "play":
                 game.faceoff((0, 0)) if scene_was in ("warm", "intro", "anthem", "set") else game.reset()

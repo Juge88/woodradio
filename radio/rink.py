@@ -296,6 +296,16 @@ class Game:
         self.flight = None                      # a pass or a shot on its way: (from, to, left, all, kind, who)
         self.faceoff((0, 0))
 
+    def ends(self, way):
+        """Who's at which end. When it changes they're all simply there: they did their skating in the break."""
+        if way == self.way:
+            return
+        self.way = way
+        for p in self.players:
+            p.x, p.vx, p.face = -p.x, -p.vx, -p.face
+        if self.scored is None:
+            self.owner = self.flight = self.actor = self.foe = self.cast = None
+
     def attack(self, team):
         return self.way if team == 0 else -self.way
 
