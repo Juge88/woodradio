@@ -1,7 +1,7 @@
 {
-  "version": 98,
-  "url": "https://raw.githubusercontent.com/Juge88/woodradio/updates/woodradio-update-v98.tar.gz",
-  "md5": "b63599a81d6bc320c827f1dc7f60568f",
-  "size": 52010158,
-  "notes": "The radio always goes straight to the newest version, even with an older one downloaded and waiting. The Updates page checks when you open it, and there's a Check again row."
+  "version": 99,
+  "url": "https://raw.githubusercontent.com/Juge88/woodradio/updates/woodradio-update-v99.tar.gz",
+  "md5": "907f98c84b16b973cc86ebeea756b3e8",
+  "size": 52009177,
+  "notes": "The song screen has its old look back, now with a warm glow on the clock, the song and the progress bar."
 }
