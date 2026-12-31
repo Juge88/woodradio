@@ -1,8 +1,7 @@
 """The now-playing screen: album art cache and layout.
 
-The cover fills the screen, and along the bottom it sinks into the plain dial's own card, lamps and all.
-The clock, the song and the times are lit from behind like the dial's lettering (radio/dial.py), and
-so is the part of the progress bar that's been played.
+The cover fills the screen, darkened a little top and bottom, with the clock, the song and the progress bar
+over it in cream. They glow warmly, like the plain clock at night; the cover itself is left alone.
 """
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
@@ -286,10 +285,7 @@ def _album_base_frame(fonts_dict, track, breathe_q):
     key = (_art_key(track), art_version, breathe_q)
     if key == _album_base_key and _album_base_cache is not None:
         return _album_base_cache
-    if CRISP and dial.have_parts():
-        canvas = _lit_base(track, _art_key(track), art_version, art_img, breathe_q)
-    else:
-        canvas = _printed_base(fonts_dict, track, art_img, breathe_q)
+    canvas = _draw_base(fonts_dict, track, art_img, breathe_q)
     _album_base_key = key
     _album_base_cache = canvas
     return canvas
@@ -301,173 +297,115 @@ def _names_of(track):
 
 
 # ----------------------------------------------------------------------
-# Lit like the dial
+# The glow
 # ----------------------------------------------------------------------
-FINE = dial.FINE
-NAME_PT, ARTIST_PT, TIME_PT, CLOCK_PT = 28, 21, 18, 62
-NAME_Y, ARTIST_Y, CLOCK_Y = HEIGHT - 86, HEIGHT - 57, 45       # their middles
-BAR_Y = HEIGHT - 20
-DIM = 0.62                     # the artist and the times are lit less than the song
-CARD_FROM, CARD_FULL, CARD_MOST = 188, 262, 0.93               # the rows the cover sinks into the card over, and how far
-CARD_LEVEL = 0.80
-HEAD_ROWS, HEAD_DARK = 96, 0.62                                # it's darker behind the clock too
-BAR_AHEAD = 22                 # how brightly the part still to come is lit, of 255
-AIR = 30                       # room round a word for its glow
-_foot = None
-_ground = (None, None)         # this song's picture with the lettering's light kept apart, so breathing costs little
-_words = {}                    # lettering already worked out: what it says -> its light
+GLOW = ((1.8, 0.45), (5.0, 0.63), (13.0, 0.93))      # (how far, how strong)
+GLOW_COLOUR = (255, 190, 112)
+INK = (255, 240, 212)          # the lettering itself, a touch warmer than CREAM
+DIM = 150                      # how brightly the artist and the times glow, of 255
+BAR_GLOW = 1.5                 # the bar's thin, so it's given more
+AIR = 40                       # room round a word for its glow
+_halos = {}                    # glows already worked out
+_clock_crop = (None, None)     # the clock on this base, colon on and off
 
 
-def _smooth(a, b, x):
-    x = np.clip((x - a) / float(b - a), 0, 1)
-    return x * x * (3 - 2 * x)
+def _glows():
+    return CRISP and dial.have_parts()
 
 
-def _the_foot():
-    """The bottom of the dial's card at night without the name on it, and how much of it shows in each row; and
-    how much of the cover is left in each."""
-    global _foot
-    if _foot is None:
-        card = np.asarray(dial.part("night").convert("RGB"), np.float32)
-        x0, x1 = 168, 314                                       # the name: borrow the card either side of it
-        t = np.linspace(0, 1, x1 - x0, dtype=np.float32)[None, :, None]
-        card = card.copy()
-        card[258:, x0:x1] = card[258:, x0 - 1:x0] * (1 - t) + card[258:, x1:x1 + 1] * t
-        card = np.asarray(Image.fromarray(card.astype(np.uint8)).filter(ImageFilter.GaussianBlur(3)), np.float32) * CARD_LEVEL
-        y = np.arange(HEIGHT, dtype=np.float32)[:, None, None]
-        much = _smooth(CARD_FROM, CARD_FULL, y) * CARD_MOST
-        _foot = card * much, (1 - much) * (1 - HEAD_DARK * (1 - _smooth(0, HEAD_ROWS, y)))
-    return _foot
+def _halo(mask, strong=1.0):
+    """The light round some lettering, as squares of brightness (see dial.add_light)."""
+    much = sum(np.asarray(mask.filter(ImageFilter.GaussianBlur(far)), np.float32) * k for far, k in GLOW) * (strong / 255.0)
+    return np.minimum(much[..., None] * np.square(np.array(GLOW_COLOUR, np.float32)), 65025).astype(np.uint32)
 
 
-def _word(text, pt, level=1.0, stroke=2):
-    """A line of lettering: (its mask, its light, its width), worked out once. The first two have AIR all round."""
-    key = (text, pt, level)
-    got = _words.get(key)
+def _keep(key, make):
+    """A glow that's been worked out before, or a new one."""
+    got = _halos.get(key)
     if got is None:
-        type_ = dial.font(pt * FINE)
-        w = type_.getlength(text) / FINE
-        size = (int(math.ceil(w / 4.0)) * 4 + 2 * AIR + 4, int(pt * 1.4) // 4 * 4 + 2 * AIR // 4 * 4)
-        m = Image.new("L", (size[0] * FINE, size[1] * FINE), 0)
-        ImageDraw.Draw(m).text((AIR * FINE, size[1] * FINE // 2), text, font=type_, fill=int(255 * level), anchor="lm", stroke_width=stroke)
-        m = m.reduce(FINE)
-        if len(_words) > 40:
-            _words.pop(next(iter(_words)))
-        got = _words[key] = m, dial.light_of(m), w
+        if len(_halos) > 40:
+            _halos.pop(next(iter(_halos)))
+        got = _halos[key] = make()
     return got
 
 
 def _light_up(img, light, x, y):
     """Add some light at a spot, cut to fit the picture."""
-    x, y = int(round(x)), int(round(y))
     a, b = max(0, -x), max(0, -y)
-    cut = light[b:HEIGHT - y, a:WIDTH - x]
+    cut = light[b:max(0, img.height - y), a:max(0, img.width - x)]
     if cut.size:
         dial.add_light(img, (x + a, y + b), cut)
 
 
-def _fit(text, pt, most):
-    """Trimmed with a trailing ellipsis until it fits (three periods - Aeroflow has no ... of its own)."""
-    type_ = dial.font(pt * FINE)
-    if type_.getlength(text) <= most * FINE:
-        return text
-    lo, hi = 0, len(text)
-    while lo < hi:
-        mid = (lo + hi + 1) // 2
-        lo, hi = (mid, hi) if type_.getlength(text[:mid].rstrip() + "...") <= most * FINE else (lo, mid - 1)
-    return text[:lo].rstrip() + "..."
+def _say(img, xy, text, font, fill):
+    """A line of lettering with its shadow, and its glow."""
+    draw = ImageDraw.Draw(img)
+    draw_text_with_shadow(draw, xy, text, font, fill)
+    if not text or not _glows():
+        return
+    bright = fill == CREAM
+    x, y = int(xy[0]), int(xy[1])
+    part = round(xy[0] - x, 2), round(xy[1] - y, 2)
+
+    def make():
+        box = draw.textbbox(part, text, font=font)
+        m = Image.new("L", (int(box[2]) + 2 * AIR, int(box[3]) + 2 * AIR), 0)
+        ImageDraw.Draw(m).text((AIR + part[0], AIR + part[1]), text, font=font, fill=255 if bright else DIM)
+        return _halo(m)
+    _light_up(img, _keep((text, id(font), bright, part), make), x - AIR, y - AIR)
+    draw.text(xy, text, font=font, fill=INK if bright else fill)
 
 
-def _shade_behind(img, mask, x, y, dark):
-    """A breath of shadow behind the lettering, so a pale cover doesn't wash it out."""
-    soft = mask.filter(ImageFilter.GaussianBlur(5)).point([min(255, int(v * 2.4 * dark)) for v in range(256)])
-    img.paste((14, 8, 5), (int(round(x)), int(round(y))), soft)
-
-
-def _lit_base(track, art_key, art_version, art, breathe_q):
-    global _ground
-    if _ground[0] != (art_key, art_version):
-        card, left = _the_foot()
-        img = Image.fromarray(np.clip(np.asarray(even_red(art), np.float32) * left + card, 0, 255).astype(np.uint8))
-        song, artist = _names_of(track)
-        lines = []
-        for text, pt, y, level in ((song, NAME_PT, NAME_Y, 1.0), (artist, ARTIST_PT, ARTIST_Y, DIM)):
-            if text:
-                mask, light, w = _word(_fit(text, pt, WIDTH - 32), pt, level)
-                at = (WIDTH - w) / 2.0 - AIR, y - mask.height // 2
-                _shade_behind(img, mask, at[0], at[1], 0.5)
-                lines.append((light, at))
-        _ground = (art_key, art_version), (img, lines)
-    img, lines = _ground[1]
-    canvas = ImageEnhance.Brightness(img).enhance(breathe_q)
-    for light, at in lines:
-        _light_up(canvas, light, *at)
-    return canvas
-
-
-_clock_crop = (None, None)     # the clock on this base, colon on and off
-
-
-def _lit_clock(canvas, base_key, hour, minute, colon):
+def _draw_clock(canvas, font, base_key, hour, minute, colon):
     """The clock, onto the picture. Worked out once for each half of the colon's blink."""
     global _clock_crop
-    key = (base_key, hour, minute)
+    key = base_key, hour, minute
     if _clock_crop[0] != key:
         _clock_crop = key, {}
+    left = WIDTH // 6
     got = _clock_crop[1].get(colon)
     if got is None:
-        type_ = dial.font(CLOCK_PT * FINE)
-        x = WIDTH / 2.0 - type_.getlength(hour + ":" + minute) / FINE / 2.0
-        w, h = WIDTH // 2, 96
-        m = Image.new("L", (w * FINE, h * FINE), 0)
-        d = ImageDraw.Draw(m)
-        for text, before in ((hour, ""), (minute, hour + ":")) + (((":", hour),) if colon else ()):
-            d.text(((x - w // 2) * FINE + type_.getlength(before), CLOCK_Y * FINE), text, font=type_, fill=255, anchor="lm", stroke_width=3)
-        m = m.reduce(FINE)
-        area = canvas.crop((w // 2, 0, w // 2 + w, h))
-        _shade_behind(area, m, 0, 0, 0.7)
-        dial.add_light(area, (0, 0), dial.light_of(m))
-        got = _clock_crop[1][colon] = area
-    canvas.paste(got, (WIDTH // 4, 0))
+        draw = ImageDraw.Draw(canvas)
+        boxes = [draw.textbbox((0, 0), text, font=font) for text in (hour, ":", minute)]
+        wide = [box[2] - box[0] for box in boxes]
+        x = WIDTH / 2 - sum(wide) / 2 - left
+        got = _clock_crop[1][colon] = canvas.crop((left, 0, WIDTH - left, 130))
+        for text, w in zip((hour, ":" if colon else "", minute), wide):
+            if text:
+                _say(got, (x, 12), text, font, CREAM)
+            x += w
+    canvas.paste(got, (left, 0))
 
 
-_bar_lights = {}               # (its ends) -> the light of the whole bar, played right through
+def _bar_halo(left, right):
+    m = Image.new("L", (WIDTH, 2 * AIR), 0)
+    ImageDraw.Draw(m).line([(left, AIR), (right, AIR)], fill=255, width=2)
+    return _halo(m, BAR_GLOW)
 
 
-def _bar_light(left, right, level=255):
-    line = Image.new("L", (WIDTH, 40), 0)
-    ImageDraw.Draw(line).rectangle([left, 20, right, 21], fill=level)
-    return dial.light_of(line)
-
-
-def _lit_bar(canvas, elapsed, remaining, bar_left, bar_right, fill_x):
-    """The progress bar: a printed line, lit as far as the song's got, with the times either side."""
-    ends = bar_left, bar_right
-    if ends not in _bar_lights:
-        if len(_bar_lights) > 6:
-            _bar_lights.clear()
-        _bar_lights[ends] = _bar_light(bar_left, bar_right), _bar_light(bar_left, bar_right, BAR_AHEAD)
-    whole, ahead = _bar_lights[ends]
-    light = ahead.copy()
-    if fill_x is not None and fill_x > bar_left:
+def _draw_bar(canvas, bar_left, bar_right, fill_x):
+    """The progress bar: a thin line, bright as far as the song's got."""
+    bar_y = HEIGHT - 20
+    draw = ImageDraw.Draw(canvas)
+    draw.line([(bar_left, bar_y), (bar_right, bar_y)], fill=(90, 70, 50), width=2)
+    if fill_x is None:
+        return
+    if _glows() and fill_x > bar_left:
         if fill_x - bar_left < 2 * AIR:
-            played = _bar_light(bar_left, fill_x)
-        else:                                                   # as much of the whole one as has been played, ending the way it starts
-            played = np.zeros_like(whole)
-            played[:, :fill_x - AIR] = whole[:, :fill_x - AIR]
-            end = whole[:, bar_left - AIR:bar_left + AIR + 1][:, ::-1][:, :WIDTH - (fill_x - AIR)]
-            played[:, fill_x - AIR:fill_x - AIR + end.shape[1]] = end
-        light = np.maximum(light, played)
-    _light_up(canvas, light, 0, BAR_Y - 20)
-    for text, right in ((elapsed, False), (remaining, True)):
-        mask, light, w = _word(text, TIME_PT, DIM)
-        _light_up(canvas, light, (WIDTH - BAR_EDGE - w if right else BAR_EDGE) - AIR, BAR_Y + 1 - mask.height // 2)
+            light = _bar_halo(bar_left, fill_x)
+        else:                                          # the whole bar's, cut short and ending the way it starts
+            whole = _keep(("bar", bar_left, bar_right), lambda: _bar_halo(bar_left, bar_right))
+            light = np.zeros_like(whole)
+            cut = fill_x - AIR
+            light[:, :cut] = whole[:, :cut]
+            end = whole[:, bar_left - AIR:bar_left + AIR + 1][:, ::-1][:, :WIDTH - cut]
+            light[:, cut:cut + end.shape[1]] = end
+        _light_up(canvas, light, 0, bar_y - AIR)
+        draw = ImageDraw.Draw(canvas)
+    draw.line([(bar_left, bar_y), (fill_x, bar_y)], fill=INK if _glows() else CREAM, width=2)
 
 
-# ----------------------------------------------------------------------
-# Printed plainly: if the dial's own parts can't be had
-# ----------------------------------------------------------------------
-def _printed_base(fonts_dict, track, art_img, breathe_q):
+def _draw_base(fonts_dict, track, art_img, breathe_q):
     canvas = ImageEnhance.Brightness(art_img).enhance(breathe_q)
 
     bottom_h, bmask, black_b, top_h, tmask, black_t = get_scrim_gradients()
@@ -487,11 +425,9 @@ def _printed_base(fonts_dict, track, art_img, breathe_q):
     artist_name = fit_text(draw, artist_name, fonts_dict["artist"], WIDTH - 32)
 
     bbox = draw.textbbox((0, 0), track_name, font=fonts_dict["name"])
-    draw_text_with_shadow(draw, ((WIDTH - (bbox[2]-bbox[0])) / 2, HEIGHT - 84),
-                          track_name, fonts_dict["name"], CREAM)
+    _say(canvas, ((WIDTH - (bbox[2]-bbox[0])) / 2, HEIGHT - 84), track_name, fonts_dict["name"], CREAM)
     bbox2 = draw.textbbox((0, 0), artist_name, font=fonts_dict["artist"])
-    draw_text_with_shadow(draw, ((WIDTH - (bbox2[2]-bbox2[0])) / 2, HEIGHT - 54),
-                          artist_name, fonts_dict["artist"], CREAM_DIM)
+    _say(canvas, ((WIDTH - (bbox2[2]-bbox2[0])) / 2, HEIGHT - 54), artist_name, fonts_dict["artist"], CREAM_DIM)
 
     return canvas
 
@@ -533,46 +469,13 @@ def draw_album_art(fonts_dict, track, progress_ms, duration_ms, blink_on, t):
         return _playing_frame
 
     canvas = base.copy()
-    if CRISP and dial.have_parts():
-        _lit_clock(canvas, _album_base_key, hour_str, minute_str, bool(blink_on))
-        _lit_bar(canvas, elapsed_str, remaining_str, bar_left, bar_right, fill_x)
-        _playing_key, _playing_frame = key, canvas
-        return canvas
-
-    draw = ImageDraw.Draw(canvas)
-    colon = ":"
-    bbox_h = draw.textbbox((0, 0), hour_str, font=fonts_dict["clock_playing"])
-    bbox_c = draw.textbbox((0, 0), colon, font=fonts_dict["clock_playing"])
-    hour_w = bbox_h[2] - bbox_h[0]
-    colon_w = bbox_c[2] - bbox_c[0]
-    bbox_m = draw.textbbox((0, 0), minute_str, font=fonts_dict["clock_playing"])
-    minute_w = bbox_m[2] - bbox_m[0]
-    total_w = hour_w + colon_w + minute_w
-    start_x = WIDTH / 2 - total_w / 2
-
-    draw_text_with_shadow(draw, (start_x, 12), hour_str, fonts_dict["clock_playing"], CREAM)
-    if blink_on:
-        draw_text_with_shadow(draw, (start_x + hour_w, 12), colon, fonts_dict["clock_playing"], CREAM)
-    draw_text_with_shadow(draw, (start_x + hour_w + colon_w, 12), minute_str,
-                           fonts_dict["clock_playing"], CREAM)
-
-    # Progress bar with elapsed/remaining beside it (not over it), vertically
-    # centred on the bar line like a real transport readout.
-    time_font = fonts_dict["time_label"]
-    edge = BAR_EDGE
-    bar_y = HEIGHT - 20
-    draw.line([(bar_left, bar_y), (bar_right, bar_y)], fill=(90, 70, 50), width=2)
-    if fill_x is not None:
-        draw.line([(bar_left, bar_y), (fill_x, bar_y)], fill=CREAM, width=2)
-
-    b_el = draw.textbbox((0, 0), elapsed_str, font=time_font)
-    el_y = bar_y - (b_el[1] + b_el[3]) / 2
-    draw_text_with_shadow(draw, (edge, el_y), elapsed_str, time_font, CREAM_DIM)
-
-    b_rem = draw.textbbox((0, 0), remaining_str, font=time_font)
-    rem_y = bar_y - (b_rem[1] + b_rem[3]) / 2
-    draw_text_with_shadow(draw, (WIDTH - edge - (b_rem[2] - b_rem[0]), rem_y),
-                           remaining_str, time_font, CREAM_DIM)
+    _draw_clock(canvas, fonts_dict["clock_playing"], _album_base_key, hour_str, minute_str, bool(blink_on))
+    # the times go beside the bar, not over it, centred on its line like a real transport readout
+    font = fonts_dict["time_label"]
+    for text, right in ((elapsed_str, False), (remaining_str, True)):
+        box = ImageDraw.Draw(canvas).textbbox((0, 0), text, font=font)
+        _say(canvas, (WIDTH - BAR_EDGE - (box[2] - box[0]) if right else BAR_EDGE, HEIGHT - 20 - (box[1] + box[3]) / 2), text, font, CREAM_DIM)
+    _draw_bar(canvas, bar_left, bar_right, fill_x)
 
     _playing_key, _playing_frame = key, canvas
     return canvas
